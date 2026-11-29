@@ -39,8 +39,16 @@ MONITORS = ('collision_monitor_forward',)
 # unconfigured，手机端「导航栈正在启动」永远不消失（等再久也不会自愈）。
 # 实测正常启动只要 6 s 就全 active（11-24 11:10:21 起，11:10:26 collision_monitor
 # 就 active），所以 12 s 没就绪**确定是卡住了**，补 configure/activate 即可。
+# 2026-11-29：补上 `velocity_smoother` / `bt_navigator`。
+# 现场（16:14 重启后）这两个卡在 `unconfigured` 而管理器已经放弃：
+#   `velocity_smoother` 不在 active → `/cmd_vel_nav` 到不了安全链，**车根本不动**；
+#   `bt_navigator` 不在 active → 手机点导航**收不了目标**。
+# 之前只盯 map_server/amcl/controller/planner/behavior（那五个是最常见的），漏了这两个，
+# 现象就是"安全链 20 Hz 但导航不动"或"点了导航没反应"。
+# ⚠️ 仍然只补生命周期、不杀进程、不发速度（和 MONITORS 的语义严格分开）。
 READY_NODES = ('map_server', 'amcl', 'controller_server',
-               'planner_server', 'behavior_server')
+               'planner_server', 'behavior_server',
+               'velocity_smoother', 'bt_navigator')
 READY_MAX_RETRY = 4
 
 

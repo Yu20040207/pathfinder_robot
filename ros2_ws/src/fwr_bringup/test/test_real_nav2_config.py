@@ -21,12 +21,17 @@ def test_real_frames_speed_and_recovery_policy():
         'nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController')
     assert shim['rotate_to_heading_angular_vel'] <= 1.5
     assert shim['rotate_to_goal_heading'] is False
-    assert shim['desired_linear_vel'] <= 0.20
+    assert shim['desired_linear_vel'] <= 0.30
     # 2026-10-31：方案 B（沿路径倒退）与车尾守卫冲突，已回退为 false。
     # 倒退只用于显式脱困动作；nav_reverse_ok 仍保留（作为那类动作的门槛），
     # 单测见 test_nav_reverse.py。
     assert shim['allow_reversing'] is False
-    assert shim['desired_linear_vel'] <= 0.20
+    # 2026-11-29（用户要求）：导航巡航 0.20 → 0.30 m/s。
+    # ⚠️ 两道闸必须一致，否则平滑器会把控制器截断（2026-11-02 的旧坑）。
+    assert shim['desired_linear_vel'] == 0.30
+    assert params('velocity_smoother')['max_velocity'][0] == 0.30
+    # 固件单轮硬限 ±300 mm/s：巡航不许超过它，否则每帧都被包络缩放（弯道会掉速）。
+    assert shim['desired_linear_vel'] <= 0.30
     # 航向对准交给 Rotation Shim；RPP 再开 rotate_to_heading 会和它形成极限环
     assert shim['use_rotate_to_heading'] is False
     assert params('velocity_smoother')['max_velocity'][2] <= 1.5

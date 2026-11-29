@@ -14958,3 +14958,39 @@ chain_watchdog 已正常拉起（.venv/bin/python，说明 _repo_root 已回到�
 - 顺带记录一个 CLI 坑：`ros2 param get` 一开始报 `xmlrpc Fault: !rclpy.ok()`
   → `ros2 daemon stop` 后重新查询才正常；另外查询紧跟守护进程重建时会短暂
   `Node not found`，隔几秒再查即可。
+
+### 2026-11-29 16:22 · 导航巡航 0.20 → 0.30 m/s（用户要求），顺带补上看门狗的漏项
+
+**改动（只动导航，模式隔离）**
+| 位置 | 旧 | 新 |
+| --- | --- | --- |
+| `config/real_nav2.yaml` → `FollowPath.desired_linear_vel` | 0.20 | **0.30** |
+| `config/real_nav2.yaml` → `velocity_smoother.max_velocity[0]` | 0.20 | **0.30**（必须同步，否则平滑器截断） |
+| `test_real_nav2_config.py` | 断言 ≤0.20 | 断言 `==0.30` 且两处一致、不超固件单轮上限 |
+
+没动：手动 0.40/0.74、建图摇杆 0.30/0.60、跟随 0.38/0.74、`max_accel 0.35`、`rotate_to_heading_angular_vel 0.55`。
+
+**0.30 的含义**：正好顶固件单轮 ±300 mm/s → 直道顶格；**一转弯** `scale_velocity_to_wheel_limit`
+按比例缩 v/ω（保转弯半径），弯中 0.2~0.28 是设计行为。0→0.30 约 0.86 s（max_accel 0.35）；
+停稳 0.33 s / 0.05 m（max_decel 0.9）。
+
+**踩到的坑：重启后 `velocity_smoother` / `bt_navigator` 卡 `unconfigured`**
+- 16:14 重启后实测：map_server/amcl/controller/planner/behavior 都 active，
+  **`velocity_smoother` 和 `bt_navigator` 停在 unconfigured**（11-25 那个冷启动竞态：
+  `lifecycle_manager` 超时一次就放弃）。后果：速度过不去（车不动）、导航收不了目标。
+- 根因：`tools/chain_watchdog.py` 的 `READY_NODES` 只有那 5 个，**漏了这两个**。
+- 修：`READY_NODES` 补 `velocity_smoother` / `bt_navigator`（仍只补生命周期、不杀进程、不发速度），
+  `tests/test_ready_watchdog.py::test_ready_nodes_cover_the_stuck_ones` 同步加断言。
+- 16:17 再重启后**新看门狗自己救回来了**，日志实锤：
+  `velocity_smoother 补 configure：成功`、`bt_navigator 补 configure：成功`（其余 3 个也补齐）。
+
+**实机验证（16:22）**
+```
+desired_linear_vel = 0.3
+smoother max_velocity = [0.3, 0.0, 1.0]
+max_accel = [0.35, 0.0, 4.0]
+7 个导航节点全 active [3]
+/cmd_vel_auto_forward_filtered 平均 20.013 Hz
+```
+⚠️ 车没动过，运动门全程关闭。**0.30 下的真机手感（转弯是否甩、过门是否贴框）未验证**，
+需要现场跑一趟才算数。

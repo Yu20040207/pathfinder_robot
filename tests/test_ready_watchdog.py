@@ -81,7 +81,11 @@ def test_unconfigured_also_counts_as_not_ready():
 def test_ready_nodes_cover_the_stuck_ones():
     nodes = _module_const('READY_NODES')
     for must in ('map_server', 'amcl', 'controller_server',
-                 'planner_server', 'behavior_server'):
+                 'planner_server', 'behavior_server',
+                 # 2026-11-29 现场补的两个：
+                 # velocity_smoother 卡 unconfigured → /cmd_vel_nav 过不去（车不动）；
+                 # bt_navigator 卡 unconfigured → 收不了导航目标（点了没反应）。
+                 'velocity_smoother', 'bt_navigator'):
         assert must in nodes, nodes
 
 

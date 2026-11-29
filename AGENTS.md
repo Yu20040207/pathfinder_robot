@@ -243,15 +243,19 @@
 | 手动 | **0.40 m/s** | **0.74 rad/s** | 页面 `MAX_LINEAR/MAX_ANGULAR` → 云端 `JC_MAX_LINEAR/ANGULAR` → 车端 `mqtt_bridge.max_linear_mps/max_angular_rps` → 底盘 `base_bridge.manual_max_speed_mps` |
 | 建图摇杆 | **0.30** | **0.60** | 页面 `MAP_MAX_LINEAR/MAP_MAX_ANGULAR`（**手动提速时不许跟着改**） |
 | 跟随 | **0.38** | **0.74** | `follow_core.DEFAULTS` 的 `vmax` / `max_wheel_mps` / `steer_wmax` / `wmax` / `lidar_wmax` |
-| 导航 | **0.20** | 原地 0.55；行驶中约 0.63（单轮包络） | `real_nav2.yaml`（**不要动**）；倒车 ≤ **0.12** |
+| 导航 | **0.30** | 原地 0.55；行驶中随包络缩放 | `real_nav2.yaml`（2026-11-29 用户要求 0.20→0.30）；倒车 ≤ **0.12** |
 
 - 手动链是**四道闸**：页面 → 云端 `jc-api` env（drop-in `deploy/ecs/jc-api-speed.conf`）→ 车端 `mqtt_bridge` → 底盘 `manual_max_speed_mps`。
   **任何一个比其它小，摇杆推满就只到最小那个**（2026-11-26 现场：页面/桥/底盘都 0.40 了，云端还是 0.30 → 结果最快 0.3）。
 - 回归：`tests/test_manual_speed_chain.py`（页面 ≤ 云端 ≤ 桥 ≤ 底盘、建图摇杆保持 0.30/0.60 且三处发送都带上限）。
-- 🚗 **导航模式实际速度上限（2026-11-29 实机 `ros2 param get` 核对）**
-  - 直线 **0.20 m/s**：`FollowPath.desired_linear_vel = 0.2` 且
-    `velocity_smoother.max_velocity = [0.2, 0.0, 1.0]`（两道都是 0.20，谁小谁生效）。
-    转弯时 RPP 按曲率自动降速（弯越急越慢）。
+- 🚗 **导航模式实际速度上限（2026-11-29 16:2x 实机 `ros2 param get` 核对）**
+  - 直线 **0.30 m/s**（用户 2026-11-29 要求，原 0.20）：
+    `FollowPath.desired_linear_vel = 0.3` 且 `velocity_smoother.max_velocity = [0.3, 0.0, 1.0]`
+    ——**这两处必须同步改**，只改一处会被另一处截断（2026-11-02 的旧坑）。
+    ⚠️ 0.30 正好顶到**固件单轮上限 ±300 mm/s**：直道顶格，一转弯
+    `scale_velocity_to_wheel_limit` 就按比例缩 v/ω（保持转弯半径），弯中实际 0.2~0.28 属正常。
+    `max_accel = 0.35 m/s²` 未动 → 0→0.30 约 0.86 s；`max_decel = -0.9` →
+    0.30 m/s 停稳约 0.33 s / 0.05 m。转弯时 RPP 还会按曲率降速（弯越急越慢）。
   - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
     行驶中的 ω 受**单轮包络**约束：固件单轮 ±300 mm/s，
     `scale_velocity_to_wheel_limit(max_wheel=0.30)` + `track_m 0.317` ⇒
@@ -507,6 +511,10 @@
     （`map_server/amcl/controller_server/planner_server/behavior_server`）：
     首次启动 **12 s** 仍非 active 就补 `configure/activate`，运行中掉线 **8 s** 就补，
     冷却 20 s、最多 4 次（`ready_due()` 纯函数 + 单测）。
+  - ⚠️ **2026-11-29：`READY_NODES` 补上 `velocity_smoother` / `bt_navigator`**
+    （实测漏了这两个：前者卡 `unconfigured` → `/cmd_vel_nav` 过不去、**车不动**；
+    后者卡 `unconfigured` → **收不了导航目标**。补完后现场日志可见
+    `补 configure：成功`，7 个节点全 `active`）。
   - ⚠️ **`READY_NODES` 绝不能并进 `MONITORS`**：后者走 `_fix()` 会**杀进程**，
     而且 `MONITORS` 是"安全链"语义；就绪补齐只改生命周期状态、不杀进程、不发速度。
   - 实测（11-25 08:47 重启后）：6 个节点全 `active`、安全链 20.6 Hz、
