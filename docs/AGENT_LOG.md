@@ -14766,3 +14766,31 @@ LE Set Extended Advertising Enable (0x0039) Status: Success
 
 **页面**：`bleRequestDevice()` 三级筛选（服务 UUID → 名字 → 列出附近全部）已部署
 （240761 B，md5 `054f45b6…`），用于以后一眼区分"筛选没对上"和"车没广播"。
+
+### 2026-11-29 15:18 · 根因确认：车端没有配对代理 → SMP 30 秒超时 → BlueZ 用 0x05 主动断开
+
+**btmon 实证（15:13:58–15:14:28 那一轮，正好 30.0 s）**
+```
+> ACL Data RX: LE L2CAP: Enhanced Credit Connection Response  (手机侧 GATT 走加密通道)
+        Result: All Connections refused - insufficient encryption (0x0008)
+< ACL Data TX: SMP: Security Request (0x0b)   ← 车端(BlueZ)开始要求配对
+        Authentication requirement: Bonding, No MITM, SC, No Keypresses, CT2
+   …此后 30 秒内**没有任何 SMP 后续报文**（手机/车端都没继续配对）
+< HCI Command: Disconnect  Reason: Authentication Failure (0x05)
+> Disconnect Complete      Reason: Connection Terminated By Local Host (0x16)
+```
+→ 断开的发起方是**车**，不是手机；`0x05` 是 BlueZ 的 SMP 失败路径专用码，
+SMP 事务超时正好 **30 s**，与观测到的 30~32 s 完全吻合。
+
+**为什么配对走不完**：`/var/lib/bluetooth/70:9C:D1:86:03:2F/` 下**只有 settings、没有任何对端目录**
+（从未成对成功），且 `ble_ctrl_bridge` 没注册任何 `org.bluez.Agent1`，
+BlueZ 收到的配对确认**没人处理** → 超时。
+
+**修复（已部署 15:18:43）**：`ble_ctrl_bridge` 新增 `PairingAgent`（`NoInputNoOutput` = Just Works，
+所有确认自动同意），启动时 `RegisterAgent` + `RequestDefaultAgent`。
+启动日志实测：`配对代理（NoInputNoOutput）注册成功` → `GATT 应用 注册成功` → `LE 广播 注册成功`。
+预期：手机重连时完成配对 → 链路加密 + 存 bond → 不再每 30 s 掉；重连也免配对更快。
+
+**另一处已验证的现象**：15:14:34 那条重连之后**稳定保持了 6 分钟以上**
+（`hcitool con` 有 `LE 5D:7F:F1:06:D1:01 handle 3585 state 1`），
+说明射频/共存没问题，不是信号问题；只在"配对喊话没人应"那一轮会掉。

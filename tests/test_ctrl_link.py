@@ -148,6 +148,21 @@ def test_ble_node_guards_advertising_instance():
     assert 'UnregisterAdvertisement(adv.PATH)' in src
 
 
+def test_ble_node_registers_just_works_agent():
+    """2026-11-29 实机根因：连上约 30 s 被 BlueZ 用 0x05(Authentication Failure) 断开。
+
+    btmon 实证：手机用需要加密的 L2CAP(EATT) → 车端发 SMP Security Request →
+    **车端没有配对代理，配对没人处理 → SMP 事务 30 s 超时 → 主动断开**。
+    必须注册 NoInputNoOutput 的 Just Works 代理并设为默认。
+    """
+    src = (ROOT / 'ros2_ws/src/fwr_bringup/fwr_bringup/ble_ctrl_bridge.py').read_text(encoding='utf-8')
+    assert 'PairingAgent' in src
+    assert 'RegisterAgent(agent.PATH' in src
+    assert "'NoInputNoOutput'" in src
+    assert 'RequestDefaultAgent' in src
+    assert 'RequestAuthorization' in src and 'RequestConfirmation' in src
+
+
 def test_ble_auto_reconnects_after_drop():
     """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
     页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""

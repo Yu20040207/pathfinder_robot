@@ -98,6 +98,55 @@ def make_gatt(bridge: BleBridge):
     """构造 BlueZ GATT 应用对象（返回 (app, service, rx, tx, adv)）。"""
     dbus, dbus_service, _GLib = _dbus()
 
+    class PairingAgent(dbus_service.Object):
+        """Just Works 配对代理（2026-11-29 实机必需）。
+
+        Android 侧 GATT 用「加密的 L2CAP 通道」（EATT / 信用流控）时，未加密的链路
+        会被回 `Insufficient Encryption`，于是 BlueZ 主动发 SMP Security Request 想配对。
+        **车端原来没有任何成对代理（agent）**，配对请求没人处理 →
+        SMP 事务 **30 秒**超时 → BlueZ 主动断开，原因码 **0x05 Authentication Failure**。
+        实机表现就是「连上大约 30 秒后自己断」。
+        这里注册能力 `NoInputNoOutput`（Just Works）：所有确认一律同意，不需要人点。
+        """
+
+        PATH = f'{APP_PATH}/agent'
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='', out_signature='')
+        def Release(self):
+            pass
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='o', out_signature='')
+        def RequestAuthorization(self, device):
+            bridge.get_logger().info('配对请求（授权）：自动同意')
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='ou', out_signature='')
+        def AuthorizeService(self, device, uuid):
+            pass
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='os', out_signature='')
+        def RequestConfirmation(self, device, passkey):
+            bridge.get_logger().info('配对请求（确认）：自动同意')
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='o', out_signature='s')
+        def RequestPinCode(self, device):
+            return '0000'
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='o', out_signature='u')
+        def RequestPasskey(self, device):
+            return dbus.UInt32(0)
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='ous', out_signature='')
+        def DisplayPasskey(self, device, passkey, entered):
+            pass
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='os', out_signature='')
+        def DisplayPinCode(self, device, pincode):
+            pass
+
+        @dbus_service.method(f'{BLUEZ}.Agent1', in_signature='o', out_signature='')
+        def Cancel(self, device):
+            pass
+
     class GattApplication(dbus_service.Object):
         """根对象：BlueZ 通过 GetManagedObjects 发现服务与特征。"""
 
@@ -255,10 +304,11 @@ def make_gatt(bridge: BleBridge):
     app.add_child(rx_path, rx)
     app.add_child(tx_path, tx)
     adv = Advertisement(bus, Advertisement.PATH)
-    return app, svc, rx, tx, adv, bus
+    agent = PairingAgent(bus, PairingAgent.PATH)
+    return app, svc, rx, tx, adv, bus, agent
 
 
-def register(app, adv, bus, adapter: str, bridge: BleBridge) -> None:
+def register(app, adv, bus, adapter: str, bridge: BleBridge, agent=None) -> None:
     """向 BlueZ 注册 GATT 应用 + 广播（失败只记日志，不崩进程）。"""
     dbus, _svc, _GLib = _dbus()
     adp = bus.get_object(BLUEZ, f'/org/bluez/{adapter}')
@@ -275,6 +325,16 @@ def register(app, adv, bus, adapter: str, bridge: BleBridge) -> None:
     gatt.RegisterApplication(APP_PATH, {},
                              reply_handler=lambda: _ok('GATT 应用'),
                              error_handler=_err('GATT 应用'))
+    # 配对代理：没有它，SMP 配对永远走不完 → 30 s 后 BlueZ 用 0x05 断开手机
+    try:
+        agmgr = dbus.Interface(bus.get_object(BLUEZ, '/org/bluez'),
+                               f'{BLUEZ}.AgentManager1')
+        agmgr.RegisterAgent(agent.PATH, 'NoInputNoOutput')
+        agmgr.RequestDefaultAgent(agent.PATH)
+        bridge.get_logger().info('配对代理（NoInputNoOutput）注册成功')
+    except Exception as e:                # noqa: BLE001
+        bridge.get_logger().warn(f'配对代理注册失败（手机可能每 30 s 掉一次）：{e}')
+
     leadv = dbus.Interface(adp, f'{BLUEZ}.LEAdvertisingManager1')
     leadv.RegisterAdvertisement(adv.PATH, {},
                                 reply_handler=lambda: _ok('LE 广播'),
@@ -288,8 +348,8 @@ def main() -> int:
     rclpy.init()
     bridge = BleBridge()
     try:
-        app, _svc_obj, _rx, tx, adv, bus = make_gatt(bridge)
-        register(app, adv, bus, bridge.adapter, bridge)
+        app, _svc_obj, _rx, tx, adv, bus, agent = make_gatt(bridge)
+        register(app, adv, bus, bridge.adapter, bridge, agent)
 
         # rclpy 在自己线程里跑，GLib 主循环留主线程（BlueZ 的回调都走 GLib）
         spin = threading.Thread(target=rclpy.spin, args=(bridge,), daemon=True)
