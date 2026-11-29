@@ -18,6 +18,10 @@ def test_saved_map_localization_uses_real_frames_and_filtered_scan():
     assert amcl['min_particles'] >= 1000
     assert amcl['max_particles'] >= 4000
     assert amcl['max_beams'] >= 90
+    # 2026-11-29：窄房间里 120 束匹配太钝（事故实测位姿漂 1.0 m / 12°），提到 180；
+    # 同时 update_min_a 收到 0.05 rad，配合 spin 0.5 rad/s 每帧更新一次位姿。
+    assert amcl['max_beams'] >= 180
+    assert amcl['update_min_a'] <= 0.05
     assert amcl['laser_max_range'] <= 8.0
     # 2026-10-30 实测：随机粒子注入在结构重复的房间里会让“车没动位姿跳几米”，
     # 已关闭；位姿丢失改用 tools/seed_amcl.py 重新播种。

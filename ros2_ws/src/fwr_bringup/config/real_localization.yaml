@@ -13,13 +13,18 @@ amcl:
     # 位姿真丢了就重新播种（tools/seed_amcl.py）。
     min_particles: 1000
     max_particles: 5000
-    max_beams: 120
+    # 2026-11-29 17:0x：120 → **180**。窄房间里只有少数几面墙入镜，
+    # 120 束太少 → 匹配曲面平缓，位姿容易被带偏（事故实测漂 1.0 m / 12°）。
+    # 180 束 CPU 只多 2~3%，换匹配锐度。
+    max_beams: 180
     laser_min_range: 0.12
     laser_max_range: 8.0
     recovery_alpha_slow: 0.0
     recovery_alpha_fast: 0.0
     update_min_d: 0.10
-    update_min_a: 0.10
+    # 2026-11-29：0.10 → **0.05 rad（2.9°）**，配合 spin 0.5 rad/s（每帧 2.9°），
+    # 恢复旋转时每帧都更新一次位姿，不让误差在旋转里累积。
+    update_min_a: 0.05
     # 2026-11-15：0.5 → 1.0。EKF 偶发掉帧 + 空闲时 AMCL 更新稀疏，
     # 规划器会在"取目标位姿"时偶发
     # "Extrapolation Error looking up target frame" → 规划失败 → 任务提前结束。

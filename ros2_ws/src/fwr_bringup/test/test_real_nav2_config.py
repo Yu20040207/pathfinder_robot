@@ -58,6 +58,30 @@ def test_costmaps_use_real_lidar_and_no_voxel():
     assert local['obstacle_layer']['scan']['topic'] == '/scan_mapping'
 
 
+def test_global_costmap_does_not_mark_live_scans():
+    """2026-11-29 事故：全局层用实时扫描标障碍，位姿一漂就长出"幽灵墙"。
+
+    现场：AMCL 位姿漂 1.0 m / 12° → 实时扫描被按错位姿标进全局代价地图 →
+    `no valid path found` ×5 → `spin` 恢复 ×5（左右轮反向）→ 旋转再带偏位姿。
+    现在全局规划只认静态地图 + 膨胀；实时障碍交给局部代价地图和 collision_monitor。
+    回退只需把 `enabled` 改回 true（`observation_sources` 原样保留）。
+    """
+    data = yaml.safe_load((ROOT / 'config' / 'real_nav2.yaml').read_text())
+    glob = data['global_costmap']['global_costmap']['ros__parameters']
+    assert glob['obstacle_layer']['enabled'] is False
+    # 局部层必须继续吃实时扫描（近场安全不能丢）
+    local = data['local_costmap']['local_costmap']['ros__parameters']
+    assert local['obstacle_layer']['enabled'] is True
+    assert local['obstacle_layer']['scan']['topic'] == '/scan_mapping'
+
+
+def test_recovery_spin_is_slow_enough_for_amcl():
+    """恢复旋转不能比雷达位姿更新还快（2026-11-29 漂移事故）。"""
+    behavior = params('behavior_server')
+    assert behavior['max_rotational_vel'] <= 0.5
+    assert behavior['min_rotational_vel'] <= behavior['max_rotational_vel']
+
+
 def test_global_costmap_keeps_obstacle_layer_with_periodic_clearing():
     """全局代价地图必须保留障碍层（否则新障碍不会被绕行）。
 
