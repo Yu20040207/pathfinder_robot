@@ -15250,3 +15250,15 @@ motion_enabled = True（页面开着的门，未动）
 
 **判定方法（下次照做）**：把"因为 0.30 才需要改的"和"本来就该修/该优化的"分开——
 判据是「0.20 下这条改动还有没有价值」。有 → 留；只在 0.30 下才有意义 → 一起回退。
+
+**部署与验证（2026-11-29 17:3x，用户批准重启 `fwr-nav`）**
+| 检查项 | 结果 |
+| --- | --- |
+| 两个文件车上 md5 | `real_nav2.yaml` `caad2816…`、`auto_command_gate.py` `d7de429d…`，与本地一致 ✅ |
+| `FollowPath.desired_linear_vel` | **0.2**（`ros2 param dump /controller_server` 读到；`param get` 对嵌套名报 `Node not found` 是 CLI/daemon 的老毛病，改用 dump） |
+| `velocity_smoother.max_velocity` | **[0.2, 0.0, 1.0]** ✅ |
+| `auto_command_gate.MAX_LINEAR_MPM` | **0.2**（`MAX_BOOSTED_LINEAR 0.2` 不变） ✅ |
+| 生命周期节点 | 8 个全 `active [3]`（含 `velocity_smoother` / `bt_navigator` / `collision_monitor_forward`） ✅ |
+| 安全链 `/cmd_vel_auto_forward_filtered` | **20.59 Hz** ✅ |
+
+⚠️ 回退后**未做实车跑行验证**；`motion_enabled` 仍是 `True`（页面此前打开的运动门）。

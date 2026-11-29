@@ -248,7 +248,7 @@
 - 手动链是**四道闸**：页面 → 云端 `jc-api` env（drop-in `deploy/ecs/jc-api-speed.conf`）→ 车端 `mqtt_bridge` → 底盘 `manual_max_speed_mps`。
   **任何一个比其它小，摇杆推满就只到最小那个**（2026-11-26 现场：页面/桥/底盘都 0.40 了，云端还是 0.30 → 结果最快 0.3）。
 - 回归：`tests/test_manual_speed_chain.py`（页面 ≤ 云端 ≤ 桥 ≤ 底盘、建图摇杆保持 0.30/0.60 且三处发送都带上限）。
-- 🚗 **导航模式实际速度上限（2026-11-29 16:2x 实机 `ros2 param get` 核对）**
+- 🚗 **导航模式实际速度上限（2026-11-29 17:2x 实机核对：`desired_linear_vel 0.2` / `max_velocity [0.2,…]` / `MAX_LINEAR_MPM 0.2` 三处一致）**
   - 直线 **0.20 m/s**（2026-11-29 17:2x 用户要求，从 0.30 回退；16:22 之前就是 0.20）：
     `FollowPath.desired_linear_vel = 0.20` 且 `velocity_smoother.max_velocity = [0.20, 0.0, 1.0]`
     且 `auto_command_gate.MAX_LINEAR_MPM = 0.20`——**三处必须同步改**，
