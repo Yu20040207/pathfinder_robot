@@ -1,0 +1,24 @@
+[Unit]
+Description=FWR BLE manual control (Web Bluetooth GATT peripheral)
+# 车端 BLE GATT 外设：手机「控制链路 → 蓝牙」直连它近场控制手动模式。
+# ⚠️ 必须 User=root：BlueZ 的 GATT 应用注册（GattManager1）只有 root 能过 polkit。
+After=bluetooth.service fwr-base.service
+Wants=bluetooth.service
+# 蓝牙只是手动模式的补充通道：fwr-base 没了就没有底盘可控，跟着一起停
+PartOf=fwr-base.service
+
+[Service]
+Type=simple
+User=root
+Environment=ROS_LOG_DIR=/tmp/roslog
+Environment=HOME=/home/manbaout
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/home/manbaout/Company_Project/Four-wheel-robot
+# 用系统 python3（不是项目 venv）：依赖 Ubuntu 自带的 python3-dbus / python3-gi，
+# venv 里没有 gi 绑定。ros2 run 会解析到 build 副本（部署时 src/build 都要更新）。
+ExecStart=/bin/bash -lc "source /opt/ros/humble/setup.bash && source ros2_ws/install/setup.bash && exec ros2 run fwr_bringup ble_ctrl_bridge --ros-args -p name:=fwr-n305-ctl"
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

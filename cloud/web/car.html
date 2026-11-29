@@ -129,9 +129,9 @@
   #devPanel .card b { font-size: 20px; white-space: nowrap; }
   #devPanel .card span { font-size: 12px; }
   .tempRow { text-align: center; font-size: 12px; color: #8b949e; margin: 2px 0 4px; }
-  #mapPicker, #askDialog { position: fixed; inset: 0; background: rgba(0,0,0,.66);
+  #mapPicker, #askDialog, #linkPicker { position: fixed; inset: 0; background: rgba(0,0,0,.66);
                             display: flex; align-items: center; justify-content: center; }
-  #mapPicker { z-index: 30; }
+  #mapPicker, #linkPicker { z-index: 30; }
   #askDialog { z-index: 80; }
   .pickerCard { width: min(86vw, 340px); max-height: 70vh; overflow-y: auto;
                 background: #161b22; border: 1px solid #30363d; border-radius: 14px;
@@ -193,9 +193,16 @@
   @keyframes blink { 50% { opacity: .55; } }
   .card.low b { color: #ff7b72; }
   #manualView { position: absolute; inset: 0; display: flex; flex-direction: column; }
-  .status { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 10px 10px 4px; }
+  /* 2026-11-29：手动模式新增「控制链路」（在「手动授权」右边），状态行 4 格 → 5 格。
+     390 px 宽的手机上每格约 69 px，「控制链路」四个字用 11px 刚好放得下。 */
+  .status { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; padding: 10px 10px 4px; }
   #armCard { cursor: pointer; border-color: #238636; box-shadow: 0 0 0 1px #238636 inset; }
   #armCard:active { border-color: #238636; }
+  #linkCard { cursor: pointer; border-color: #1f6feb; box-shadow: 0 0 0 1px #1f6feb inset; }
+  #linkCard:active { border-color: #388bfd; }
+  #linkCard b { font-size: 13px; }
+  .mapItem.sel { border-color: #238636; color: #3fb950; }
+  .mapItem:disabled { opacity: .45; }
   .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px;
           padding: 6px 8px; text-align: center; }
   .card b { display: block; font-size: 18px; margin-top: 2px; }
@@ -707,6 +714,17 @@
   </div>
 </div>
 
+<div id="linkPicker" class="hidden">
+  <div class="pickerCard">
+    <div class="pickerTitle">控制链路</div>
+    <button class="mapItem" id="linkOptWifi" data-link="wifi">WiFi <small id="linkWifiNote"></small></button>
+    <button class="mapItem" id="linkOpt4g" data-link="4g">4G <small id="link4gNote"></small></button>
+    <button class="mapItem" id="linkOptBle" data-link="ble">蓝牙 <small id="linkBleNote"></small></button>
+    <div class="mapSrc" id="linkPickerNote"></div>
+    <button id="linkPickerClose">取消</button>
+  </div>
+</div>
+
 <main id="mainContent">
   <!-- 手动模式 -->
   <div id="manualView">
@@ -715,6 +733,7 @@
       <div class="card"><span>连接状态</span><b id="connState" style="font-size:14px">--</b></div>
       <div class="card"><span>速度</span><b id="spd" style="font-size:14px">--</b></div>
       <div class="card" id="armCard"><span>手动授权</span><b id="armState" style="font-size:14px">未授权</b></div>
+      <div class="card" id="linkCard" role="button" aria-label="控制链路"><span>控制链路</span><b id="linkState">WiFi</b></div>
     </div>
 
 
@@ -1309,6 +1328,7 @@ function connect(force) {
     updateLinkBadge();
     lmapPlain = null;            // 重连后重新协商地图格式
     syncLiveMapFormat();
+    sendLinkPref();              // 重连后重申控制链路偏好
     startNetPing();              // 开始测网络延迟（WiFi 图标）
   };
   ws.onclose = (ev) => {
@@ -1597,6 +1617,10 @@ function updateStatus(s) {
   robotState = Object.assign(robotState, s);
   lastStateAt = Date.now();
   syncLidarGate(s);
+  // 控制链路：车端上报的"实际在用哪条"（内核默认路由）与蓝牙服务状态
+  if (typeof s.link_actual === 'string') linkActual = s.link_actual;
+  if (s.ble) bleSrvReady = !!s.ble.ready;
+  renderLinkCard();
   if (typeof s.mode === 'string' && s.mode) {
     if (s.mode !== robotMode) {
       robotMode = s.mode;
@@ -1969,6 +1993,12 @@ function ensureManualArm() {
   const now = Date.now();
   if (now - autoArmAt < 2000) return false;    // 拖杆期间节流重试
   autoArmAt = now;
+  if (ctrlLink === 'ble' && bleRxChar) {
+    bleJson({type: 'nav', action: 'manual'});
+    const d = $('dbg');
+    if (d) d.textContent = '摇杆已动 → 蓝牙请求手动授权…';
+    return false;
+  }
   if (!wsReady) return false;
   try {
     ws.send(JSON.stringify({type: 'nav', action: 'manual'}));
@@ -1992,6 +2022,12 @@ function sendCmd(cx, cy, limV, limW) {
   const speedScale = 1 - 0.6 * Math.abs(px);
   const linear = +(py * vCap * speedScale).toFixed(3);
   const angular = +(-px * wCap).toFixed(3);
+  if (ctrlLink === 'ble' && bleRxChar) {
+    if (!bleJson({linear, angular, ttl_ms: 800})) {
+      $('dbg').textContent = '蓝牙写入失败 → 请切回 WiFi';
+    }
+    return;
+  }
   if (!wsReady) { $('dbg').textContent = '未连接，指令未发送'; return; }
   try {
     ws.send(JSON.stringify({linear, angular, ttl_ms: 800}));
@@ -3917,6 +3953,152 @@ $('armCard').onclick = () => {
   $('dbg').textContent = '正在请求手动授权…';
   $('armState').textContent = '授权中…';
 };
+
+/* ---------------- 控制链路（2026-11-29 用户要求） ----------------
+   手动模式「手动授权」右边新增「控制链路」，点开选 WiFi / 4G / 蓝牙。
+   - WiFi / 4G：**只做偏好 + 实况显示**。用户明确要求"切链路不能让车失联"，
+     所以车端不改路由、不绑网卡；真实在用的那条由车端 `link_actual` 上报
+     （读内核默认路由：ppp* → 4G，wl* 或 eth* → WiFi）。
+   - 蓝牙：近场直连车端 BLE GATT（广播名 fwr-n305-ctl），把摇杆 / 急停 / 授权
+     报文直接写进车端 `/ble/in`，车端用和 MQTT 完全相同的一套钳位与运动门控。
+     ⚠️ Web Bluetooth 只有 **Android Chrome** 支持；iOS Safari 没有这套 API → 置灰。
+     状态、地图、视频仍走云链路：蓝牙只承载控制报文。
+*/
+const BLE_SERVICE = '6f776572-626c-6500-8000-00805f9b34fb';
+const BLE_RX = '6f776572-626c-6501-8000-00805f9b34fb';
+const BLE_TX = '6f776572-626c-6502-8000-00805f9b34fb';
+const BLE_OK = !!navigator.bluetooth && !/iPad|iPhone|iPod/.test(navigator.userAgent);
+let ctrlLink = (localStorage.getItem('fwr_ctrl_link') || 'wifi');
+let bleDev = null, bleRxChar = null, bleTxChar = null;
+let linkActual = '', bleSrvReady = false;
+
+function linkLabel(k) { return k === '4g' ? '4G' : k === 'ble' ? '蓝牙' : 'WiFi'; }
+
+function renderLinkCard() {
+  const el = $('linkState');
+  if (!el) return;
+  let text = linkLabel(ctrlLink);
+  if (ctrlLink === 'ble' && !bleRxChar) text = '蓝牙✗';
+  else if (ctrlLink !== 'ble' && linkActual && linkActual !== ctrlLink) {
+    text = linkLabel(ctrlLink) + '·' + linkLabel(linkActual);
+  }
+  el.textContent = text;
+  el.style.color = (ctrlLink === 'ble' && !bleRxChar) ? '#d29922' : '#e6edf3';
+}
+
+function sendLinkPref() {
+  if (!wsReady) return;
+  try { ws.send(JSON.stringify({type: 'nav', action: 'link', link: ctrlLink})); } catch (e) {}
+}
+
+function openLinkPicker() {
+  const actual = linkActual ? linkLabel(linkActual) : '未知';
+  $('linkWifiNote').textContent = '（云控制 · 实际在走 ' + actual + '）';
+  $('link4gNote').textContent = linkActual === '4g' ? '（当前确实走 4G）' : '（4G 当前没在用）';
+  const bleOpt = $('linkOptBle');
+  if (!BLE_OK) {
+    bleOpt.disabled = true;
+    $('linkBleNote').textContent = '（此手机不支持网页蓝牙）';
+  } else {
+    bleOpt.disabled = false;
+    $('linkBleNote').textContent = bleRxChar ? '（已连接）' : '（点选后弹出蓝牙授权）';
+  }
+  document.querySelectorAll('#linkPicker .mapItem').forEach((btn) => {
+    btn.classList.toggle('sel', btn.dataset.link === ctrlLink);
+  });
+  $('linkPickerNote').textContent = BLE_OK
+    ? '' : 'iOS 的 Safari 不支持网页蓝牙，只能选 WiFi 或 4G。';
+  $('linkPicker').classList.remove('hidden');
+}
+
+function closeLinkPicker() { $('linkPicker').classList.add('hidden'); }
+
+async function chooseCtrlLink(k) {
+  const prev = ctrlLink;
+  if (k === 'ble' && !bleRxChar) {
+    const ok = await bleConnect();
+    if (!ok) { closeLinkPicker(); return; }      // 取消/失败：保持原链路
+  }
+  ctrlLink = k;
+  try { localStorage.setItem('fwr_ctrl_link', k); } catch (e) {}
+  closeLinkPicker();
+  renderLinkCard();
+  sendLinkPref();
+  if (prev === 'ble' && k !== 'ble') bleReset();  // 切走就断开，省电
+}
+
+async function bleConnect() {
+  if (!BLE_OK) { showToast('此手机不支持网页蓝牙（需要 Android Chrome）', false); return false; }
+  if (bleRxChar) return true;
+  try {
+    bleDev = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: 'fwr-' }],
+      optionalServices: [BLE_SERVICE],
+    });
+  } catch (e) {
+    if (e && e.name !== 'NotFoundError') showToast('蓝牙选择失败：' + (e.message || e), false);
+    return false;
+  }
+  bleDev.addEventListener('gattserverdisconnected', () => {
+    bleRxChar = null; bleTxChar = null;
+    if (ctrlLink === 'ble') {
+      $('dbg').textContent = '蓝牙已断开 → 已回落到 WiFi/云控制';
+      showToast('蓝牙断开，已回落云控制', false);
+    }
+    renderLinkCard();
+  });
+  try {
+    const server = await bleDev.gatt.connect();
+    const svc = await server.getPrimaryService(BLE_SERVICE);
+    bleRxChar = await svc.getCharacteristic(BLE_RX);
+    try {
+      bleTxChar = await svc.getCharacteristic(BLE_TX);
+      await bleTxChar.startNotifications();
+      bleTxChar.addEventListener('characteristicvaluechanged', (ev) => {
+        bleSrvReady = true;             // 车端在推状态 = GATT 服务活着
+      });
+    } catch (e) { bleTxChar = null; }   // TX 是可选通道
+    $('dbg').textContent = '蓝牙已连接，摇杆走蓝牙（状态仍走网络）';
+    showToast('蓝牙已连接', true);
+    renderLinkCard();
+    return true;
+  } catch (e) {
+    showToast('蓝牙连接失败：' + (e.message || e), false);
+    bleReset();
+    return false;
+  }
+}
+
+function bleReset() {
+  try { if (bleDev && bleDev.gatt && bleDev.gatt.connected) bleDev.gatt.disconnect(); } catch (e) {}
+  bleDev = null; bleRxChar = null; bleTxChar = null;
+  renderLinkCard();
+}
+
+function bleJson(obj) {
+  if (!bleRxChar) return false;
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  try {
+    const p = bleRxChar.writeValueWithoutResponse
+      ? bleRxChar.writeValueWithoutResponse(bytes)
+      : bleRxChar.writeValue(bytes);
+    if (p && p.catch) p.catch(() => {});
+    return true;
+  } catch (e) { return false; }
+}
+
+$('linkCard').onclick = openLinkPicker;
+$('linkPickerClose').onclick = closeLinkPicker;
+document.querySelectorAll('#linkPicker .mapItem').forEach((btn) => {
+  btn.onclick = () => chooseCtrlLink(btn.dataset.link);
+});
+// 蓝牙必须由用户手势发起，刷新后不能凭 localStorage 直接"假装已连"：
+// 恢复成 WiFi，等用户再点一次蓝牙。
+if (ctrlLink === 'ble') {
+  ctrlLink = 'wifi';
+  try { localStorage.setItem('fwr_ctrl_link', 'wifi'); } catch (e) {}
+}
+renderLinkCard();
 async function powerAction(action) {
   const label = action === 'shutdown' ? '关机' : '重启';
   if (!confirm(`确定要${label}主控吗？`)) return;
@@ -3960,7 +4142,12 @@ $('refreshBtn').onclick = () => {
   location.href = location.pathname + '?v=' + Date.now();
 };
 if ($('logoutBtn')) $('logoutBtn').onclick = logout;
-$('stop').onclick = () => { resetKnob(); if (wsReady) ws.send(JSON.stringify({type: 'stop'})); };
+$('stop').onclick = () => {
+  resetKnob();
+  // 急停两条路都发：蓝牙发零速（ttl 0 = 立即失效），云链路照旧发 stop
+  if (ctrlLink === 'ble' && bleRxChar) bleJson({linear: 0, angular: 0, ttl_ms: 0});
+  if (wsReady) ws.send(JSON.stringify({type: 'stop'}));
+};
 
 /* ---------- 摄像头画面（MJPEG；地址由 /media 接口下发，换 4G 只改服务端） ---------- */
 let camMedia = null;        // {url, snapshot, remote}

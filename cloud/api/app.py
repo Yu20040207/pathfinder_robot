@@ -631,6 +631,10 @@ async def control_ws(ws: WebSocket, device_id: str, token: str = ''):
                 # 现场表现：点「导航模式」等 1 min+ 一直「等待导航栈就绪」，车不动。
                 if raw.get('mode'):
                     body['mode'] = str(raw['mode'])
+                # 2026-11-29：手机「控制链路」按钮发的 link（wifi/4g/ble）。
+                # 还是字段白名单——不在这里列出来的字段会被静默丢掉。
+                if raw.get('link'):
+                    body['link'] = str(raw['link'])
                 publish_json(device_id, 'nav', body)
                 continue
             if raw.get('type') == 'stop':

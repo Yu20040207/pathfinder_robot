@@ -30,6 +30,8 @@ import time
 from rclpy.qos import (DurabilityPolicy, HistoryPolicy, QoSProfile,
                        ReliabilityPolicy)
 from collections import deque
+from fwr_bringup.link_utils import (default_link_from_route_table,
+                                 normalize_link)
 
 import rclpy
 import tf2_ros
@@ -410,6 +412,9 @@ class MqttBridge(Node):
         self.create_timer(2.0, self._poll_manual_flag)
         self.create_subscription(String, '/explore/state', self._on_nav, 10)
         self.create_subscription(String, '/explore/progress', self._on_progress, 10)
+        # 2026-11-29 控制链路（手机「控制链路」按钮）：蓝牙通道进、状态出
+        self.create_subscription(String, '/ble/in', self._on_ble_in, 10)
+        self.create_subscription(String, '/ble/state', self._on_ble_state, 10)
 
         if mqtt is None:
             raise RuntimeError('缺少 paho-mqtt，请 pip install paho-mqtt')
@@ -475,6 +480,13 @@ class MqttBridge(Node):
             f'mqtt_bridge 启动：{self._host}:{self._port} device={self._device}')
         self._lan_ip_cache = ''
         self._lan_ip_at = 0.0
+        # 控制链路（2026-11-29）：手机选 WiFi / 4G / 蓝牙，车端只做状态 + 偏好，
+        # **不强制绑定网卡**（用户明确要求：切链路不能让车失联）。
+        self._ctrl_link_pref = 'wifi'
+        self._link_cache = ''
+        self._link_at = 0.0
+        self._ble = {}
+        self._ble_last_at = 0.0
 
     def _publish_online_heartbeat(self) -> None:
         """周期性重申在线状态（retained），顺便自愈被旧会话 LWT 覆盖的情况。"""
@@ -567,7 +579,15 @@ class MqttBridge(Node):
             return
         if msg.topic != self._topic_cmd:
             return
-        parsed = parse_command(msg.payload, self._max_v, self._max_w)
+        self._handle_cmd(msg.payload)
+
+    def _handle_cmd(self, payload: bytes) -> None:
+        """控制指令（摇杆）。
+
+        ⚠️ 2026-11-29：抽成独立方法，蓝牙通道 `/ble/in` 复用同一套解析+钳位，
+        绝不能各自实现一份——那样两边的 `max_v/max_w` 和 ttl 语义会分叉。
+        """
+        parsed = parse_command(payload, self._max_v, self._max_w)
         if parsed is None:
             self.get_logger().warn('收到非法控制指令，已丢弃',
                                    throttle_duration_sec=5.0)
@@ -578,6 +598,59 @@ class MqttBridge(Node):
         with self._lock:
             self._cmd = (parsed['linear'], parsed['angular'],
                          time.monotonic() + parsed['ttl_s'])
+
+    # ---------------- 蓝牙控制通道（2026-11-29 新增） ----------------
+    def _on_ble_in(self, msg) -> None:
+        """蓝牙 GATT 写入的报文，和 MQTT 的 cmd/nav 同一套解析。
+
+        `ble_ctrl_bridge` 把手机写入的 JSON 原样放到这个话题上：
+          {"linear":0.2,"angular":0,"ttl_ms":800}  → 走 `_handle_cmd`（摇杆/急停）
+          {"type":"nav","action":"manual"}         → 走 `_handle_nav`（手动授权）
+        这样运动门控（motion_enabled/manual_enabled）、速度钳位、ttl 全部复用，
+        蓝牙通道没有任何绕过安全链的新路径。
+        """
+        payload = msg.data.encode('utf-8') if isinstance(msg.data, str) else msg.data
+        try:
+            body = json.loads(payload.decode('utf-8'))
+        except (ValueError, AttributeError, UnicodeDecodeError):
+            self.get_logger().warn('蓝牙报文不是 JSON，已丢弃',
+                                   throttle_duration_sec=5.0)
+            return
+        if not isinstance(body, dict):
+            return
+        self._ble_last_at = time.monotonic()
+        if str(body.get('type') or '') == 'nav':
+            self._handle_nav(payload)
+            return
+        self._handle_cmd(payload)
+
+    def _on_ble_state(self, msg) -> None:
+        try:
+            data = json.loads(msg.data)
+            if isinstance(data, dict):
+                self._ble = data
+        except (ValueError, TypeError, AttributeError):
+            return
+
+    def _active_link(self) -> str:
+        """当前实际在用的上行链路：`wifi` / `4g` / 空。
+
+        读 `/proc/net/route` 的默认路由（11-25 已确认 4G 数据走 `ppp0`，
+        RNDIS 网口 `enx*` 不通外网，不能算 4G，必须按名字跳过）。
+        只看内核路由，不 spawn 任何命令（`ip route get` 每 5 s 一次会拖 CPU）。
+        """
+        now = time.monotonic()
+        if now - self._link_at < 5.0:
+            return self._link_cache
+        dev = ''
+        try:
+            with open('/proc/net/route', encoding='utf-8') as fh:
+                dev = default_link_from_route_table(fh.read())
+        except Exception:                          # noqa: BLE001
+            dev = ''
+        self._link_cache = dev
+        self._link_at = now
+        return dev
 
     # ---------------- ROS 订阅 ----------------
     def _on_battery(self, msg):
@@ -921,6 +994,20 @@ class MqttBridge(Node):
             self._last_nav_action = action
             if action == 'manual':
                 self._set_gate(True, True, True)
+                return
+            if action == 'link':
+                # 手机「控制链路」按钮：wifi / 4g / ble。
+                # 只记偏好 + 回状态，**不改路由、不绑网卡**（用户选的"状态显示 + 优先级"）。
+                link = normalize_link(obj.get('link'))
+                if link is None:
+                    self.get_logger().warn(f'忽略未知控制链路: {link!r}')
+                    return
+                if link != self._ctrl_link_pref:
+                    self.get_logger().info(
+                        f'控制链路偏好 → {link}（当前实际网络 {self._active_link() or "无"}）')
+                    self._publish_event('link', {'pref': link,
+                                                 'actual': self._active_link()})
+                self._ctrl_link_pref = link
                 return
             if action == 'mapping_save':
                 name = str(obj.get('name') or '').strip()
@@ -2171,6 +2258,14 @@ class MqttBridge(Node):
                 time.monotonic() - self._leg_at < 3.0):
             body['leg_x'] = round(self._leg_x, 3)
             body['leg_y'] = round(self._leg_y, 3)
+        # 控制链路（2026-11-29）：短字段，10 Hz 下约 40 B/帧（≈34 MB/天，4G 上可接受）
+        body['link_pref'] = self._ctrl_link_pref
+        body['link_actual'] = self._active_link()
+        if self._ble:
+            body['ble'] = {
+                'ready': bool(self._ble.get('ready')),
+                'clients': int(self._ble.get('clients') or 0),
+            }
         self._client.publish(
             self._topic_state,
             json.dumps(body, separators=(',', ':')).encode('utf-8'), qos=0)

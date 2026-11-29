@@ -249,6 +249,41 @@
   **任何一个比其它小，摇杆推满就只到最小那个**（2026-11-26 现场：页面/桥/底盘都 0.40 了，云端还是 0.30 → 结果最快 0.3）。
 - 回归：`tests/test_manual_speed_chain.py`（页面 ≤ 云端 ≤ 桥 ≤ 底盘、建图摇杆保持 0.30/0.60 且三处发送都带上限）。
 
+### 🔗 控制链路：WiFi / 4G / 蓝牙（2026-11-29 用户要求）
+
+手动模式状态行第 5 格「控制链路」（在「手动授权」右边，`#linkCard`，状态行改 `repeat(5,1fr)`），
+点开 `#linkPicker` 选三路之一。**三路的语义不一样，改之前先看这张表**：
+
+| 选项 | 语义 | 车端动作 |
+| --- | --- | --- |
+| **WiFi** | 云控制（默认）。**只做偏好 + 实况显示** | 不绑网卡、不改路由 |
+| **4G** | 同上（用户明确要求：切链路不能让车失联） | 同上；`link_actual` 由内核默认路由判断 |
+| **蓝牙** | 近场直连车端 BLE GATT，**控制报文走蓝牙**，状态/地图/视频仍走云 | 新增 `fwr-ble.service`（`ble_ctrl_bridge`） |
+
+- **`link_actual` 的判据是内核默认路由**：`ppp* → 4g`、`wl*/eth* → wifi`，
+  **`enx*`（EC200A 的 RNDIS）必须排除**（不通外网，算进来会把实际链路错报成 WiFi）。
+  纯函数 `link_utils.default_link_from_route_table()`，有单测。
+- 状态里新增短字段 `link_pref` / `link_actual`（≈40 B/帧，10 Hz ≈34 MB/天），
+  蓝牙服务上线后还有 `ble.{ready,clients}`。
+- ⚠️ **云端 `cloud/api/app.py` 的 nav 白名单必须同步加 `link`**（和 11-24 的 `mode` 同一个坑：
+  漏了车端就永远收不到，页面点了没反应）。
+- 🔵 **蓝牙通道 = Web Bluetooth 直连，不是"车端蓝牙转云"**
+  - 页面 `bleConnect()` 用 `navigator.bluetooth.requestDevice({namePrefix:'fwr-'})`，
+    UUID 车端/页面**必须逐字符一致**（`tests/test_ctrl_link.py::test_ble_uuids_match_car_side` 钉死）：
+    `SERVICE 6f776572-626c-6500-…`、`RX 6f776572-626c-6501-…`（手机写）、`TX …6502…`（notify）。
+  - ⚠️ **iOS Safari 没有 Web Bluetooth** → 蓝牙选项置灰并提示；只有 Android Chrome 能用。
+  - 蓝牙必须由**用户手势**发起（点选项），刷新后**不恢复**蓝牙选择（回落 WiFi），
+    否则会出现"界面说蓝牙、其实没连"的假状态。
+  - 车端 `ble_ctrl_bridge` 只做搬运：写入的 JSON 丢到 `/ble/in`，
+    `mqtt_bridge._on_ble_in` 用**和 MQTT 完全相同**的 `parse_command` 钳位 + ttl +
+    `motion_enabled`/`manual_enabled` 双门控，**没有任何绕过安全链的新路径**。
+  - ⚠️ `fwr-ble.service` 必须 **`User=root`**（BlueZ `GattManager1` 只有 root 过 polkit），
+    且 `PartOf=fwr-base.service`（底盘栈没了就没有可控对象）。
+  - 依赖用 Ubuntu 自带 `python3-dbus` / `python3-gi`，**不要 pip 装 `bless`**（venv 里没有 gi 绑定）。
+- 参数：`ble_ctrl_bridge` 只有 `adapter`（默认 `hci0`）和 `name`（广播名 `fwr-n305-ctl`）。
+- 回归：`tests/test_ctrl_link.py`（37 例：路由解析/RNDIS 排除/链路归一/BLE 报文/UUID 一致/
+  按钮位置/云端白名单/unit 权限）。
+
 - 🛑 **停止要"软停"（2026-11-26 用户要求，已实机部署）**：固件 `base_command()` 里
   `if (left==0 && right==0) base_stop(c);` → 零指令**直接归零 PWM**，所以原来停是"撞停"。
   现在两层配合：

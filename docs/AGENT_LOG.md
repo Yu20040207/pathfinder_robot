@@ -14571,3 +14571,53 @@ arecord -D hw:1,0     -c 1 -r 48000 → RMS=0     峰值=2                ❌ �
 
 ### 未验证
 - 3.5mm 插孔实际出声（手上没插音箱，无法测）；插上后我会做一次 `speaker-test` + 空跑 TTS 验证。
+
+## 2026-11-29 14:36 · 新增「控制链路」按钮（WiFi / 4G / 蓝牙）与车端 BLE 手动通道
+
+### 用户要求（原话）
+「我需要用在手动模式下添加蓝牙控制功能，添加一个按键在手动授权的右边，名字叫做控制链路，
+点开之后有 wifi，4G，蓝牙三个选项，对应这三个控制」
+
+### 先问清的三件事（避免做成假功能）
+| 问题 | 用户选择 | 影响 |
+| --- | --- | --- |
+| 手机系统 | **两个都要**（Android + iPhone） | 蓝牙只能在 **Android Chrome**（Web Bluetooth）；iOS 上该选项置灰 |
+| 蓝牙范围 | **只做手动**（摇杆 + 急停 + 授权） | BLE 只承载控制报文；状态/地图/视频仍走云 |
+| WiFi/4G 语义 | **只做状态显示 + 优先级** | 车端**不绑网卡、不改路由**；不会因为切链路失联 |
+
+### 实现（页面 / 云端 / 车端 / BLE 服务）
+1. **页面** `cloud/web/car.html`
+   - 手动模式状态行 4 格 → **5 格**（`repeat(5,1fr)`），第 5 格 `#linkCard`「控制链路」，
+     在「手动授权」右边，蓝色描边表示可点；显示当前选择（`蓝牙✗` = 未连）。
+   - `#linkPicker` 弹层三行：WiFi / 4G / 蓝牙；蓝牙在无 `navigator.bluetooth` 或 iOS 上 `disabled`。
+   - 选蓝牙会**先弹系统蓝牙授权框**，连上后摇杆/急停/授权报文改走 BLE 写；断开自动回落云控制。
+   - 偏好存 `localStorage.fwr_ctrl_link`，**刷新后不恢复蓝牙**（回落 WiFi）——避免"界面说蓝牙、
+     其实没连"的假状态；WS 重连后自动把偏好重发给车端。
+2. **云端** `cloud/api/app.py`：nav 字段白名单加 `link`（和 11-24 的 `mode` 同一个坑）。
+3. **车端** `mqtt_bridge.py`
+   - 新增 `action == 'link'`：归一化后存偏好、发 `link` 事件（**不改路由**）。
+   - 新增订阅 `/ble/in`（蓝牙写入）、`/ble/state`（BLE 服务自报）。
+   - `_handle_cmd()` 从 MQTT 回调里抽出，**MQTT 与蓝牙共用同一套 `parse_command` 钳位 + ttl**，
+     运动门控仍由 `base_bridge` 的 `motion_enabled`/`manual_enabled` 决定。
+   - 状态新增 `link_pref` / `link_actual`（+ `ble.{ready,clients}`），
+     `link_actual` 由 `link_utils.default_link_from_route_table()` 读 `/proc/net/route`（缓存 5 s）。
+4. **新节点** `ble_ctrl_bridge.py` + `deploy/systemd/fwr-ble.service`
+   - BlueZ D-Bus GATT 外设（`python3-dbus` + `python3-gi`，**不引入新依赖**），
+     广播名 `fwr-n305-ctl`，服务/RX/TX 三个自定义 128 位 UUID。
+   - 写 RX → 发布 `/ble/in`；TX notify 推状态；1 Hz 发布 `/ble/state`。
+   - ⚠️ 单元 `User=root`（`GattManager1` 只有 root 过 polkit）、`PartOf=fwr-base.service`。
+5. **纯逻辑** `fwr_bringup/link_utils.py`（可在无 rclpy 的 venv 里单测）：
+   路由表解析、链路归一化、BLE 报文解析。
+
+### 验证
+- `PYTHONPATH=ros2_ws/src/fwr_bringup pytest tests/test_ctrl_link.py` → **37 passed**
+  （含：RNDIS `enx*` 绝不能算成 wifi、页面/车端 UUID 逐字符一致、按钮在手动授权右边、
+  状态行 5 列、云端白名单有 link、unit 是 root）。
+- 全量（去掉需要 ROS 运行时的 7 个模块）：**604 passed, 1 skipped**。
+- 页面内联 script `node --check` 通过。
+
+### 未验证（等部署后现场测）
+- [ ] BLE 广播能被 Android Chrome 发现、能连、能写（需要真机 + 页面部署）
+- [ ] 蓝牙链路下的摇杆延迟/丢包（BLE 默认 30~50 ms 连接间隔，比 WiFi 云链路短）
+- [ ] iOS 上三个选项的显示（蓝牙应置灰）
+- [ ] `link_actual` 在 4G 接管时能正确显示 4G（4G 目前仍零回包，只能验证 WiFi 侧）
