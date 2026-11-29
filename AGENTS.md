@@ -692,7 +692,8 @@
 - ⚠️ **部署要同时落到 `ros2_ws/build/fwr_bringup/fwr_bringup/`**：实机 `ros2 run` 解析到的是
   **build 副本**（`python -c "import fwr_bringup.person_detector as m; print(m.__file__)"` 实测），
   只改 `src/` 不生效。**（2026-11-29 16:00 起该目录已是 `src/fwr_bringup/fwr_bringup` 的软链，
-  符号链接安装后自动同步；本条保留用于解释历史事故。）**2026-11-22 就因为只改了 `src/` 又把 import 行改漏（字符串 replace 没匹配上、没 assert），
+  符号链接安装后自动同步；本条保留用于解释历史事故。）**
+  2026-11-22 就因为只改了 `src/` 又把 import 行改漏（字符串 replace 没匹配上、没 assert），
   一框选目标就 `NameError` → 检测线程死掉 → 手机端显示"人体识别没在跑"。
   改完必须真发一次 `/robot/vision/select` 再抓 `GET :8081/boxes`，并
   `journalctl -u fwr-vision | grep -c Traceback` 确认没有新异常；`tests/test_person_detector.py`
