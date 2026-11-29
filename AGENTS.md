@@ -272,9 +272,14 @@
       （最优偏移 `dx +0.30 dy −1.00 dyaw +12°`），重新定位后 5.8~7.2 cm。
     - **左右轮反向 = `behavior_server` 的 `spin` 恢复行为**（日志 `Running spin`），
       不是故障；它由 `planner_server: no valid path found` 触发。
-    - 全局代价地图**不再吃实时扫描**（`global_costmap.obstacle_layer.enabled: false`，
-      2026-11-29 起）：位姿一漂，实时扫描会把"幽灵墙"标进全局图 → 规划失败 → 旋转 → 更漂。
-      实时障碍只在 `/local_costmap` 和 `collision_monitor` 里。回退就是把该 `enabled` 改回 true。
+    - 全局代价地图**只标近场障碍**（`global_costmap.obstacle_layer`：
+      `obstacle_max_range 2.5→1.2`、`raytrace_max_range 3.0→1.5`，2026-11-29 起）。
+      原因：位姿偏 12° 时距离每远 1 m 就多错 21 cm（1.2 m→25 cm、2.5 m→52 cm、3 m→63 cm），
+      2.5 m 时代码会把"幽灵墙"标到远处走廊 → 规划失败 → 旋转 → 更漂。
+      1.2 m 内标记保证**突然出现的人/箱子仍能被绕开**（进 1.2 m 就进全局图，1 Hz 重规划），
+      且幽灵墙最多出现在车周半个车宽内（那里还有局部代价地图 + collision_monitor 兜底）。
+      **别关成 `enabled: false`**（关了就没法绕行了）、**也别改回 2.5 m**（事故形态）。
+      回归 `test_real_nav2_config.py::test_global_costmap_marks_obstacles_only_near_field`。
     - 恢复旋转 `max_rotational_vel 0.5 rad/s`、AMCL `max_beams 180` / `update_min_a 0.05`。
     - 多文件上传一律逐个 `scp` 并 `md5sum` 比对（曾用一条管道把第二个 yaml 写成 0 字节）。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。

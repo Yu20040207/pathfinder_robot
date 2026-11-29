@@ -15182,3 +15182,43 @@ motion_enabled = True（页面开着的门，未动）
 第二个文件被写成 **0 字节**、第一个文件被串成两个文件拼接体。
 判据是 md5 与本地不一致（`d41d8cd9…` = 空文件）。**以后多文件上传一律逐个 `scp`，上传后必须 `md5sum` 比对。**
 已用本地 git 版本覆盖修复，YAML 解析 + 参数运行期核对都通过。
+
+### 2026-11-29 17:2x · 全局代价地图改「只近场标障碍」1.2 m/1.5 m（恢复绕行）
+
+**用户追问**：①「突然出现障碍物不能重新规划路线吗？」②「为什么 0.20 时没这个情况？」
+
+**① 17:0x 的 A 方案（`enabled: false`）确实丢了绕行能力。** 现场表现会是：
+`collision_monitor front_stop` 停车 → `controller_server: Failed to make progress` →
+`spin` → 规划器按静态图给出同一条路 → 反复/失败退出。用户明确要求保留绕行，遂改折中。
+
+**② 0.20 并不是没出现，是少。** 翻 `journalctl -u fwr-nav`（覆盖 11-15 至今）：
+
+| 日期 | 速度 | 日志行数 | `no valid path` | `Running spin` | `front_stop` |
+| --- | --- | --- | --- | --- | --- |
+| 11-28 | 0.20 | 2244 | **1** | **1** | 19 |
+| 11-29 15 时 | 0.20 | 756 | 0 | 0 | 0（该轮**没真跑**，只有 3 行动作门提示） |
+| 11-29 16 时 | 0.30 | 3189 | 5 | 5 | 12 |
+
+11-28 那次是**同样的连锁**，只是房间不同（目标 `(-3.56, -1.94)`）：
+`no valid path found` → `Goal was canceled` → `Running spin / Turning 1.05` → `[selector] rotate-clear`。
+0.30 放大概率的四个机制：每米观测 50→**33 帧**（纠偏机会 −34%）；
+单轮占固件 ±300 mm/s 从 67%→**100%**（转弯就要缩速度）；
+每秒扫过前视距离 0.38→**0.58**（切角更多）；
+进房间更深（恢复旋转更难脱困）。
+
+**改动（已部署，用户批准）**
+| 项 | 值 |
+| --- | --- |
+| `global_costmap.obstacle_layer.enabled` | `false` → **true** |
+| `scan` / `scan_rear` `obstacle_max_range` | 2.5 → **1.2** |
+| `scan` / `scan_rear` `raytrace_max_range` | 3.0 → **1.5** |
+| 局部代价地图 | 不动（仍是 `obstacle_max_range 2.5`） |
+
+**运行期验证**：8 个生命周期节点全 `active`；`ros2 param get /global_costmap/global_costmap` →
+`obstacle_layer.scan.obstacle_max_range = 1.2`、`obstacle_layer.scan.raytrace_max_range = 1.5`、
+`obstacle_layer.scan_rear.obstacle_max_range = 1.2`；安全链 **19.6 Hz**；
+全局代价地图 290,000 个代价格 / 198,710 致命格（= `/map_sealed` 静态墙 + 膨胀，与改动前一致，
+说明没有额外远场标记），局部 2,893 个（实时扫描在标）。
+回归 `test_global_costmap_marks_obstacles_only_near_field` 钉住：
+`enabled` 必须 true、标记 ≤1.2、射线 ≤1.5 且 ≥ 标记距离；单测 42 passed。
+⚠️ 近场标记的**实车绕行**尚未验证（要现场有人/箱子走进 1.2 m 才能确认），记为未验证。
