@@ -142,3 +142,39 @@ def test_boosted_linear_is_clamped_below_the_wheel_ceiling():
     gate.observe_state('navigating', 1.0)
     gate.observe_nav(cmd, 1.0)
     assert abs(gate.select(None, None, 'navigating', 1.01).linear.x - .20) < 1e-9
+
+
+def test_cap_covers_nav_cruise_speed():
+    """闸门上限必须 ≥ 导航巡航速度，否则前进指令被整帧丢弃（2026-11-29 现场）。
+
+    那次现象：手机点开始导航 → 车原地转一下 → 停住不动；底盘日志
+    `[tx] b'x' src=auto tgt=None`（收到的是零），controller_server 报
+    `Failed to make progress`。根因是闸门把 > 0.20 的前进指令当非法值丢掉，
+    而当天刚把导航提到 0.30。给上限和配置之间加一条硬约束，下次提速会直接红。
+    """
+    from pathlib import Path
+
+    import yaml
+
+    from fwr_bringup.auto_command_gate import AutoCommandGate
+
+    root = Path(__file__).resolve().parents[1]
+    data = yaml.safe_load((root / 'config' / 'real_nav2.yaml').read_text())
+    cruise = data['controller_server']['ros__parameters']['FollowPath']['desired_linear_vel']
+    smoothed = data['velocity_smoother']['ros__parameters']['max_velocity'][0]
+    assert cruise <= AutoCommandGate.MAX_LINEAR_MPM
+    # speed_scale = 1.0（不倍速）时按 MAX_LINEAR_MPM 放行，所以平滑器的上限
+    # 也必须落在这个范围内；MAX_BOOSTED_LINEAR 只约束真倍速那条路（≤0.20）。
+    assert smoothed <= AutoCommandGate.MAX_LINEAR_MPM
+    # 上限也要守固件单轮上限（±300 mm/s），别为了迁就配置把地板抬过 0.30；
+    # 倍速上限仍钉在 0.20（0.225 会触发固件超速锁存），但它只作用于 speed_scale>1。
+    assert AutoCommandGate.MAX_LINEAR_MPM <= 0.30
+    assert AutoCommandGate.MAX_BOOSTED_LINEAR <= 0.20
+
+    gate = AutoCommandGate()
+    gate.observe_state('navigating', 1.0)
+    cmd = Twist()
+    cmd.linear.x = cruise
+    gate.observe_nav(cmd, 1.0)
+    # 0.14 s < command_timeout(0.15 s)，模拟 20 Hz 正常帧
+    assert abs(gate.select(None, None, None, 1.14).linear.x - cruise) < 1e-9

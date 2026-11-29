@@ -9,10 +9,17 @@ from rcl_interfaces.msg import SetParametersResult
 
 
 class AutoCommandGate:
-    # 允许通过的最大线速度。速度参数提到 0.16 后，硬编码的 0.10 会把正常指令
-    # 当成非法值整帧丢弃（表现为“有路径但完全不动”）。
-    MAX_LINEAR_MPM = .20
+    # 允许通过的最大线速度（**必须 ≥ 导航配置的巡航速度**，见
+    # test_auto_command_gate.py::test_cap_covers_nav_cruise_speed）。
+    # 历史两次踩同一个坑：定 0.10 时导航 0.16 被整帧丢弃；定 0.20 时
+    # 2026-11-29 把导航提到 0.30，现场表现是「车原地转了一下就停」——
+    # 原地转向 v=0 能过闸，一旦给前进速度（>0.20）就**整帧丢弃**成零，
+    # 底盘收到 20 Hz 的 0，controller_server 15 s 后报 `Failed to make progress`。
+    # 注意这里是"丢弃"不是"限幅"，所以上限写小了等于把车钉死。
+    MAX_LINEAR_MPM = .30
     # 倍速后的线速度上限：0.225 m/s 太接近 300 mm/s 的固件上限，实测超调会触发超速锁存。
+    # 注意它只该约束"倍速"（speed_scale > 1）那条路，不能反过来把正常导航压回 0.20
+    # ——那正是 2026-11-29「原地转一下就停」的第二种成因。
     MAX_BOOSTED_LINEAR = .20
 
     def __init__(self, timeout_s=.15, speed_scale=1.0):
@@ -71,7 +78,9 @@ class AutoCommandGate:
         corners stay inside the proven envelope.
         """
         out = Twist()
-        out.linear.x = min(cmd.linear.x * self.speed_scale, self.MAX_BOOSTED_LINEAR)
+        # 不倍速时按导航上限放行（0.30），只有真倍速才压到 0.20 防固件超速锁存。
+        cap = self.MAX_BOOSTED_LINEAR if self.speed_scale > 1.0 else self.MAX_LINEAR_MPM
+        out.linear.x = min(cmd.linear.x * self.speed_scale, cap)
         factor = min(self.speed_scale, 1.0)
         out.angular.z = cmd.angular.z * factor
         return out

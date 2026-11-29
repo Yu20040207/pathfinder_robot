@@ -260,6 +260,12 @@
     行驶中的 ω 受**单轮包络**约束：固件单轮 ±300 mm/s，
     `scale_velocity_to_wheel_limit(max_wheel=0.30)` + `track_m 0.317` ⇒
     v=0.20 时 ω ≤ **≈0.63 rad/s**（按比例缩放 v/ω，保持转弯半径不变）。
+  - ⚠️ **自动链第 4 道闸 `auto_command_gate.MAX_LINEAR_MPM` 必须 ≥ 导航巡航速度**
+    （2026-11-29 现场：提到 0.30 后它仍卡 0.20，>0.20 的前进指令被**整帧丢弃**，
+    表现「原地转一下就停」+ `controller_server: Failed to make progress`）。
+    它是**丢弃式**不是限幅，写小了等于把车钉死；回归
+    `test_auto_command_gate.py::test_cap_covers_nav_cruise_speed` 已钉住"闸门上限 ≥ 配置速度"。
+    `MAX_BOOSTED_LINEAR (.20)` 只约束 `speed_scale>1` 的倍速，不倍速时按 `MAX_LINEAR_MPM` 放行。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
   - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
     的停车多边形（只停不减速）。

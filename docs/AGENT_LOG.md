@@ -15059,3 +15059,46 @@ fwr-base/fwr-nav/fwr-ble/fwr-media/fwr-lidar-watchdog  全 active
 /cmd_vel_auto_forward_filtered 19.6 Hz（安全链）
 ```
 手机端「开始导航」待用户再点一次确认（preflight 的 scan 项已恢复）。
+
+### 2026-11-29 16:33 · 「点开始导航，动一下就停」——`auto_command_gate` 把 0.30 当非法值丢掉
+
+**现象**（用户 16:30 实测）：点「开始导航」后车原地转了一下就停住；车端没有任何报错弹窗。
+
+**日志实证**（`journalctl -u fwr-base -u fwr-nav`，16:30:09–16:30:50）：
+```
+16:30:09.90 [tx] b'v 63.400 -63.400'   src=auto    ← 原地转（左右轮反号）
+16:30:10.95 [tx] b'v 87.175 -87.175'   src=auto
+16:30:15.05 [tx] b'v 150.575 -150.575' src=auto
+16:30:15.5  [core] halt from base_bridge.py:329   ← 收到 (0,0) 后硬停，之后每秒一次
+16:30:16~29 [tx] b'x' src=auto tgt=None           ← 底盘拿到的全是零
+16:30:24 / 16:30:39 controller_server: Failed to make progress → follow_path Aborting
+16:30:27 再次点导航 → accepted=False reason=preflight failed: busy（残留任务没退干净）
+```
+`base_bridge.py:329` 是"auto 源收到 (0,0) → `halt()`"，说明**不是底盘拒收，是上游给的就是 0**。
+`directional_safety_selector` 只打了 `[selector] no-command`（含义是 raw 恰好 (0,0) → 方向判不出），
+`collision_monitor` 没有任何 Stop 日志 → 不是防撞停的。
+
+**根因**：`fwr_bringup/auto_command_gate.py`
+```python
+MAX_LINEAR_MPM = .20          # ← 硬编码
+...
+if 0 <= self.nav.linear.x <= self.MAX_LINEAR_MPM:   # 超了就整帧丢弃
+    return self.scaled(self.nav)
+return Twist()                                       # ← 返回全零
+```
+今天把导航从 0.20 提到 **0.30** 后，**前进指令 > 0.20 一律被当非法值整帧丢弃**；
+而原地转向时 `linear.x == 0`，照样过闸（所以"先转一下"），一旦要给前进速度就立刻变零 →
+底盘 20 Hz 全零 → Nav2 认为没进展 → 15 s 后 `Failed to make progress`。
+`MAX_BOOSTED_LINEAR` 也是 0.20，且 `scaled()` 无条件用它封顶，等于**不倍速也压回 0.20**。
+
+**修法（单点改动，已过 20 例单测）**
+1. `MAX_LINEAR_MPM = .30`（= 导航上限 = 固件单轮 ±300 mm/s 对应的直线极限）。
+2. `scaled()` 分路：`speed_scale > 1` 才用 `MAX_BOOSTED_LINEAR (.20，防超速锁存)`；
+   不倍速时按 `MAX_LINEAR_MPM` 放行 —— 否则导航又被压回 0.20。
+3. 新增回归 `test_cap_covers_nav_cruise_speed`：**闸门上限 ≥ `real_nav2.yaml` 的
+   `desired_linear_vel` 与 `velocity_smoother.max_velocity[0]`**，并要求倍速上限仍 ≤0.20。
+   以后谁再提速而忘了这道闸，测试直接红，不用上车试。
+`python3 -m pytest .../test_auto_command_gate.py test_gate_manual_latch.py test_real_nav2_config.py` → **20 passed**。
+
+⚠️ **这是"限速参数散落多处"的第 4 道闸**：页面/云端/`mqtt_bridge`/底盘之外，**自动链还有
+`auto_command_gate`（丢弃式，不是限幅）**。改导航速度时必须一起核对它，否则表现为"车只转不走"。
