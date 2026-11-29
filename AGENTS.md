@@ -275,9 +275,14 @@
     我们的页面走 `http://8.163.69.109/car/` → Android 上 `navigator.bluetooth` **是 undefined**，
     2026-11-29 现场就是被误判成"平板不支持蓝牙"。真实可走的路只有两条：
     ① Android Chrome 把本页加白名单（`chrome://flags/#unsafely-treat-insecure-origin-as-secure`
-    填页面 origin → Relaunch）；② 用 HTTPS 打开（`https://8.163.69.109/car/`，
-    证书是给 `jccontrol.xyz` 签的 → 会告警，点「继续前往」后 `isSecureContext` 为真）。
-    ⚠️ **域名 `jccontrol.xyz` 在大陆不可用**（443/8443 都被 RST），所以不能靠它的有效证书。
+    填页面 origin → Relaunch）；② 用 HTTPS 打开：**2026-11-29 已在云端加了 443 的
+    `default_server` 块**（`/etc/nginx/sites-available/jc-car-https-default`，复用
+    `jccontrol.xyz` 的 Let's Encrypt 证书）→ `https://8.163.69.109/car/` 可用，
+    证书主体是域名、用 IP 访问会告警，点「继续前往」后 `isSecureContext` 为真。
+    实测：外网 `https://8.163.69.109/car/` → **200 / 233370 B**（与本地 md5 一致）、
+    `wss://8.163.69.109/ws/control/...` 握手 **101**、`/api/` 走同源 401（需登录，链路通）。
+    ⚠️ **域名 `jccontrol.xyz` 在大陆不可用**（443/8443 都被 RST），所以只能靠 IP + 告警绕过。
+    ⚠️ HTTPS 页面上相机 LAN 直连（`http://<lan_ip>:8081`）会被判混合内容 → 自动落到同源中继。
     页面必须按 `isSecureContext` / `navigator.bluetooth` / iOS 三种原因分别提示
     （`BLE_WHY` + `BLE_HELP`），别再说"此手机不支持蓝牙"。
   - ⚠️ **iOS Safari 没有 Web Bluetooth** → 蓝牙选项置灰并提示；只有 Android Chrome 能用。

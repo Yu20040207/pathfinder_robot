@@ -14682,3 +14682,24 @@ arecord -D hw:1,0     -c 1 -r 48000 → RMS=0     峰值=2                ❌ �
 - B（要改云端 nginx + 需要用户点证书告警）：给 443 加一个 `default_server` HTTPS 块
   （复用现有证书）把 `/car/ /api/ /ws/` 暴露出来，之后所有安卓设备走 `https://8.163.69.109/car/`。
   代价：每次首次访问要点「继续前往」；相机将自动走同源中继（LAN 直连的 http 会被混合内容拦掉）。
+
+### 部署与验证（2026-11-29 14:50–14:52，用户选 A+B）
+
+**A：页面（诊断版）已上线**
+ECS `/opt/jc/web/car.html` 233370 B，md5 `888b2efa…`；
+80 端口 `/car/` → **200 / 233370 B**，md5 与本地一致。备份 `car.html.bak.20261129-145116`。
+
+**B：云端补 HTTPS 入口（新增 `/etc/nginx/sites-available/jc-car-https-default`）**
+- `listen 443 ssl default_server;` + 复用 `jccontrol.xyz` 的 Let's Encrypt 证书，
+  路由与 80 的 `jc-car` 完全一致（`/car/` 带 `no-store`、`/api/` → 8444、`/ws/` 带 Upgrade）。
+- `nginx -t` 通过 → `systemctl reload nginx`。
+- 实测（**从开发机走外网**，不是只测 ECS 本机）：
+  - `https://8.163.69.109/car/` → **200 / 233370 B**（之前是 404：443 只有域名 server 块、没有 `/car/`）
+  - `https://8.163.69.109/api/devices` → **401**（需登录 = 代理通了）
+  - `wss` 握手：`http://` 与 `https://` 的 `/ws/control/car-001` 都是 **101 Switching Protocols**
+  - 证书 `subject=CN=jccontrol.xyz`（用 IP 访问必然告警，点「继续前往」即可）
+- 页面不用改：`API` 与 WS 基址已按 `location` 推导，443 上自动是 `https://8.163.69.109` + `wss://`。
+- 已知副作用：HTTPS 页面上相机 LAN 直连（http://lan_ip:8081）会被混合内容拦 → 自动落到同源中继。
+
+**待用户实测**：① 平板 Chrome 白名单路径；② `https://8.163.69.109/car/` 路径（告警继续后蓝牙是否可选）。
+任一成功即把对应路径写进用户操作说明；两条都不行再考虑给 IP 签发证书（需要自建 CA 或改用可备案域名）。
