@@ -158,6 +158,9 @@
      改成灰色 + 仍然可点，点了明确提示为什么用不了。 */
   .mapItem.dis { opacity: .55; }
   #linkDiag { font-size: 11px; color: #8b949e; text-align: center; }
+  #linkBrowserWarn { font-size: 12px; color: #d29922; white-space: pre-line; }
+  #linkOpenChrome { padding: 9px 12px; border-radius: 8px; border: 1px solid #1f6feb;
+                    background: #0d1b33; color: #79c0ff; font-size: 13px; }
   #mapPickerClose { padding: 12px 6px; border-radius: 10px; font-size: 14px;
                     border: 1px solid #238636; background: rgba(22,27,34,.92);
                     color: #3fb950; }
@@ -728,6 +731,8 @@
     <button class="mapItem" id="linkOpt4g" data-link="4g">4G <small id="link4gNote"></small></button>
     <button class="mapItem" id="linkOptBle" data-link="ble">蓝牙 <small id="linkBleNote"></small></button>
     <div class="mapSrc" id="linkDiag"></div>
+    <div class="mapSrc" id="linkBrowserWarn"></div>
+    <button id="linkOpenChrome" class="hidden">用 Chrome 打开本页</button>
     <div class="mapSrc" id="linkPickerNote"></div>
     <button id="linkPickerClose">取消</button>
   </div>
@@ -3994,12 +3999,33 @@ const BLE_ORIGIN = location.origin;
 const BLE_HTTP_ALT = 'https://8.163.69.109:8443/car/';
 const BLE_CHROME = (/Chrome\/(\d+)/.exec(BLE_UA) || [])[1] || '';
 const BLE_WEBVIEW = /; wv\)/.test(BLE_UA);
+/* 2026-11-29 现场：用户用的是**夸克**浏览器，UA 里照样带 `Chrome/144` → 自检误显示成 Chrome。
+   这些国产套壳/WebView 浏览器即使把 `navigator.bluetooth` 暴露出来，
+   实际 `requestDevice` 也会立刻失败（或无选择框）。
+   ⚠️ 网页蓝牙**只认 Chrome 本体**（Edge Android 也不稳）。 */
+const BLE_VENDORS = [
+  [/Quark/i, '夸克'], [/UCBrowser|UWS/i, 'UC'], [/MQQBrowser/i, 'QQ浏览器'],
+  [/MicroMessenger/i, '微信'], [/baiduboxapp/i, '百度'], [/HuaweiBrowser/i, '华为浏览器'],
+  [/MiuiBrowser/i, '小米浏览器'], [/HeyTapBrowser/i, 'OPPO浏览器'],
+  [/VivoBrowser/i, 'vivo浏览器'], [/OppoBrowser/i, 'OPPO浏览器'],
+  [/SamsungBrowser/i, '三星浏览器'], [/Firefox|FxiOS/i, 'Firefox'],
+  [/EdgA?\//i, 'Edge'],
+];
+function bleBrowserName() {
+  for (const [re, name] of BLE_VENDORS) if (re.test(BLE_UA)) return name;
+  if (BLE_WEBVIEW) return 'WebView套壳';
+  if (BLE_IOS) return 'iOS浏览器';
+  return BLE_CHROME ? 'Chrome' : '未知浏览器';
+}
+/* "真正的 Chrome" = 有 Chrome 版本号、且不是上面那些厂商壳 */
+const BLE_REAL_CHROME = !!BLE_CHROME && !BLE_VENDORS.some(([re]) => re.test(BLE_UA)) && !BLE_WEBVIEW;
 /* 一行自检：让用户把这个报给我就能定位（别让"点了没反应"再发生一次） */
 function bleDiag() {
   const env = window.isSecureContext ? 'HTTPS✔' : 'HTTP✘';
   const api = navigator.bluetooth ? '蓝牙API✔' : '蓝牙API✘';
-  const br = BLE_IOS ? 'iOS浏览器'
-    : (BLE_CHROME ? 'Chrome ' + BLE_CHROME + (BLE_WEBVIEW ? '(WebView)' : '') : '非Chrome');
+  const br = bleBrowserName()
+    + (BLE_CHROME ? ' (内核 ' + BLE_CHROME + ')' : '')
+    + (BLE_REAL_CHROME ? '' : ' ⚠非Chrome本体');
   return env + ' · ' + api + ' · ' + br;
 }
 const BLE_HELP = {
@@ -4037,6 +4063,19 @@ function openLinkPicker() {
   const bleOpt = $('linkOptBle');
   const note = $('linkPickerNote');
   $('linkDiag').textContent = bleDiag();
+  // 不是 Chrome 本体（夸克/UC/微信/WebView…）：即使 API 在也几乎必然失败，先劝退
+  const warn = $('linkBrowserWarn');
+  warn.textContent = '';
+  $('linkOpenChrome').classList.add('hidden');
+  if (!BLE_REAL_CHROME) {
+    warn.textContent = '当前是 ' + bleBrowserName() + '，网页蓝牙只认 Chrome 本体。'
+      + '点下面的按钮用 Chrome 打开本页（会保留已登录状态需要重登一次）。';
+    const scheme = location.protocol.replace(':', '');
+    const url = location.host + location.pathname + location.search;
+    $('linkOpenChrome').dataset.intent =
+      'intent://' + url + '#Intent;scheme=' + scheme + ';package=com.android.chrome;end';
+    $('linkOpenChrome').classList.remove('hidden');
+  }
   if (!BLE_OK) {
     bleOpt.classList.add('dis');
     bleOpt.setAttribute('aria-disabled', 'true');
@@ -4097,8 +4136,15 @@ async function bleConnect() {
       optionalServices: [BLE_SERVICE],
     });
   } catch (e) {
-    if (e && e.name !== 'NotFoundError') {
-      showToast('蓝牙选择失败（' + (e.name || 'Error') + '）：' + (e.message || e), false);
+    const nm = (e && e.name) || 'Error';
+    if (nm === 'NotFoundError') {
+      // 2026-11-29：以前这里静默返回 → 用户看到的是"点了没反应"。
+      showToast(BLE_REAL_CHROME
+        ? '没搜到设备（或你关掉了选择框）。确认车端 fwr-ble 在跑、手机蓝牙已打开'
+        : '这个浏览器（' + bleBrowserName() + '）用不了网页蓝牙，请用 Chrome 打开', false);
+    } else {
+      showToast('蓝牙选择失败（' + nm + '）：' + ((e && e.message) || '')
+        + (BLE_REAL_CHROME ? '' : ' —— 请用 Chrome 打开'), false);
     }
     return false;
   }
@@ -4152,6 +4198,13 @@ function bleJson(obj) {
 
 $('linkCard').onclick = openLinkPicker;
 $('linkPickerClose').onclick = closeLinkPicker;
+/* 夸克/UC 这类浏览器打不开网页蓝牙 → 直接跳到 Chrome 打开同一地址。
+   `intent://` 是 Android Chrome 的官方入口；被拦或没有 Chrome 时什么也不会发生
+   （所以只做"按钮"，不做自动跳转）。 */
+$('linkOpenChrome').onclick = () => {
+  const it = $('linkOpenChrome').dataset.intent;
+  if (it) location.href = it;
+};
 document.querySelectorAll('#linkPicker .mapItem').forEach((btn) => {
   btn.onclick = () => chooseCtrlLink(btn.dataset.link);
 });

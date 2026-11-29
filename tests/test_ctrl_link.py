@@ -124,6 +124,26 @@ def test_picker_has_three_options():
     assert 'id="linkPickerClose"' in picker
 
 
+def test_ble_detects_shell_browsers_like_quark():
+    """2026-11-29 现场：用户用**夸克**，UA 带 `Chrome/144` → 自检误报成 Chrome，
+    而它的网页蓝牙实际不可用（requestDevice 立刻 NotFoundError 又被静默吞掉
+    → 用户看到"点了没反应"）。必须：识别厂商壳、页面直说、给一键跳 Chrome 的入口。"""
+    html = page()
+    # 厂商识别表要覆盖夸克/UC/微信等国产壳
+    for token in ('Quark', 'UCBrowser', 'MicroMessenger', 'baiduboxapp', 'HuaweiBrowser'):
+        assert token in html
+    assert 'function bleBrowserName()' in html
+    assert 'BLE_REAL_CHROME' in html
+    assert '非Chrome本体' in html
+    # 明确提示 + 一键用 Chrome 打开（intent:// 只做按钮，不自动跳）
+    assert 'id="linkBrowserWarn"' in html
+    assert 'id="linkOpenChrome"' in html and "intent://" in html
+    assert "package=com.android.chrome" in html
+    # NotFoundError 不许再静默
+    assert "nm === 'NotFoundError'" in html
+    assert '没搜到设备' in html
+
+
 def test_ble_option_clickable_but_marks_unavailable():
     """2026-11-29 现场：蓝牙项用 `disabled` → 点了**完全没反应**，用户以为坏了。
     现在必须：灰色但可点，点了明确说原因；并且弹层里有一行环境自检。"""
