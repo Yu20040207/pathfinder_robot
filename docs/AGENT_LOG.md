@@ -14806,3 +14806,16 @@ BlueZ 收到的配对确认**没人处理** → 超时。
   border:1px solid #238636; background:rgba(22,27,34,.92); color:#3fb950`，另加 `:active` 反馈。
 - 部署：241258 B，md5 `d6d721b0…`，80/443 两条入口一致。
 - 回归：`tests/test_ctrl_link.py::test_ble_connected_shows_check_and_cancel_button_styled`（44 例通过）。
+
+### 2026-11-29 15:21 · 「蓝牙 ✓」必须是真连上（心跳判据）
+
+车端还在挂**旧死链路**（`hcitool con` 有 handle 3585、但新进程从没收到订阅、
+`/var/lib/bluetooth/.../` 只有 `settings`）→ 只按「有没有句柄」显示勾会变成假状态。
+所以：
+
+- 车端 TX 每 **500 ms** 推一帧状态，页面把它当**心跳**：`bleLastRx`。
+- 新增 `bleAlive()` = `gatt.connected && RX 句柄 && (now - bleLastRx) < 3000`。
+- 卡片：`bleAlive()` → **`蓝牙 ✓`**；否则 `蓝牙⟳`（重连中）/ `蓝牙✗`（失败）；颜色也跟 `bleAlive()`。
+- 兜底：每秒巡检，选着蓝牙但心跳停了 → `蓝牙心跳中断 → 正在重连` + `bleScheduleReconnect()`
+  （这种死链路**不会**触发 `gattserverdisconnected`，原来只能干等）。
+- 部署：242166 B，md5 `30f64051…`，80/443 一致。回归 45 例。

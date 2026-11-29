@@ -173,6 +173,17 @@ def test_ble_connected_shows_check_and_cancel_button_styled():
     assert 'width: 100%; padding: 12px 6px; border-radius: 10px' in html
 
 
+def test_ble_check_mark_requires_live_link():
+    """✓ 不能只看句柄：2026-11-29 车端服务重启后内核里旧连接还在，
+    页面会以为连着（假状态）。用 TX 心跳（车端 500 ms 一帧）判定存活。"""
+    html = page()
+    assert 'function bleAlive()' in html
+    assert 'bleLastRx' in html
+    assert '< 3000' in html                 # 3 s 没心跳就算死链路
+    assert '蓝牙心跳中断' in html            # 兜底重连
+    assert "text = '蓝牙 ✓'" in html
+
+
 def test_ble_auto_reconnects_after_drop():
     """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
     页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""

@@ -4039,7 +4039,7 @@ const BLE_HELP = {
 };
 let ctrlLink = (localStorage.getItem('fwr_ctrl_link') || 'wifi');
 let bleDev = null, bleRxChar = null, bleTxChar = null;
-let linkActual = '', bleSrvReady = false;
+let linkActual = '', bleSrvReady = false, bleLastRx = 0;
 
 function linkLabel(k) { return k === '4g' ? '4G' : k === 'ble' ? '蓝牙' : 'WiFi'; }
 
@@ -4048,13 +4048,14 @@ function renderLinkCard() {
   if (!el) return;
   let text = linkLabel(ctrlLink);
   // 2026-11-29 用户要求：真的连上了就在「蓝牙」后面打勾（重连中/失败分别用 ⟳ / ✗）
-  if (ctrlLink === 'ble' && bleRxChar) text = '蓝牙 ✓';
-  else if (ctrlLink === 'ble' && !bleRxChar) text = bleRetryTimer || bleRetryLeft > 0 ? '蓝牙⟳' : '蓝牙✗';
+  // ⚠️ 勾必须建立在「链路真活着」上，不能只看有没有句柄（车端重启后旧句柄还在）
+  if (ctrlLink === 'ble' && bleAlive()) text = '蓝牙 ✓';
+  else if (ctrlLink === 'ble') text = bleRetryTimer || bleRetryLeft > 0 ? '蓝牙⟳' : '蓝牙✗';
   else if (ctrlLink !== 'ble' && linkActual && linkActual !== ctrlLink) {
     text = linkLabel(ctrlLink) + '·' + linkLabel(linkActual);
   }
   el.textContent = text;
-  el.style.color = (ctrlLink === 'ble' && !bleRxChar) ? '#d29922' : '#e6edf3';
+  el.style.color = (ctrlLink === 'ble' && !bleAlive()) ? '#d29922' : '#e6edf3';
 }
 
 function sendLinkPref() {
@@ -4213,8 +4214,17 @@ async function bleGattUp() {
     await bleTxChar.startNotifications();
     bleTxChar.addEventListener('characteristicvaluechanged', (ev) => {
       bleSrvReady = true;               // 车端在推状态 = GATT 服务活着
+      bleLastRx = Date.now();           // 车端每 500 ms 推一帧 = 链活心跳
     });
   } catch (e) { bleTxChar = null; }     // TX 是可选通道
+  bleLastRx = Date.now();
+}
+
+/* 链路「看着连着、其实死了」的判据：车端 TX 500 ms 一帧，3 s 收不到就是死的。
+   2026-11-29 现场：车端服务重启后内核里还挂着旧连接，页面以为一直连着。 */
+function bleAlive() {
+  return !!(bleDev && bleDev.gatt && bleDev.gatt.connected && bleRxChar)
+      && (Date.now() - bleLastRx) < 3000;
 }
 
 /* 2026-11-29：实测链路只撑了 32 s 就断（车端 15:00:15 连上、15:00:48 断开）。
@@ -4271,6 +4281,15 @@ function bleJson(obj) {
 }
 
 $('linkCard').onclick = openLinkPicker;
+/* 心跳停了就主动重连（这种死链路不会触发 gattserverdisconnected） */
+setInterval(() => {
+  if (ctrlLink !== 'ble' || !bleDev) return;
+  if (bleAlive() || bleRetryTimer) return;
+  $('dbg').textContent = '蓝牙心跳中断 → 正在重连';
+  bleScheduleReconnect();
+  renderLinkCard();
+}, 1000);
+
 $('linkPickerClose').onclick = closeLinkPicker;
 /* 夸克/UC 这类浏览器打不开网页蓝牙 → 直接跳到 Chrome 打开同一地址。
    `intent://` 是 Android Chrome 的官方入口；被拦或没有 Chrome 时什么也不会发生
