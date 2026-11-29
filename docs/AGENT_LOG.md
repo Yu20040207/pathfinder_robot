@@ -14537,3 +14537,37 @@ scan_buffer_size: 10                    # 不动
 - 地图目录同时存在 `maps/phone/` 与 `ros2_ws/src/fwr_bringup/maps/phone/` 两处，
   保存动作写的是后者（`slam_map_save` 服务的目录参数），手机"保存地图"走的是前者——
   对导航加载没有影响（导航认 `~/.config/fwr/last_navigation_map`），但容易看错文件。
+
+## 2026-11-29 14:30 · 主控音频能力实机查清：无内置喇叭，麦克风在广角相机里
+
+用户问「这个主控还自带扬声器和麦克风吗」。实机核对（只读 + 一段 1 s 录音）：
+
+### 结论
+| 项目 | 结果 | 证据 |
+|---|---|---|
+| 内置**扬声器** | **没有** | `amixer -c 0 contents` 只有 `Master/PCM Playback`、`Mic Playback`、`Capture`、`Mic Boost` 和 `Headphone Jack`/`Mic Jack` 两个插孔项，**没有 `Speaker` 混音项**；输出只有 3.5mm 复合孔（ALC269VC）与 HDMI |
+| 内置**麦克风** | **有（在广角相机上）** | `card1 = Xitech 5MP USB Camera / USB Audio`；PulseAudio 源 `alsa_input.usb-Xitech_5MP_USB_Camera_20250923107-02.analog-stereo` |
+
+- 声卡：`card0` = HDA Intel PCH（`00:1f.3`）+ **ALC269VC**；`card1` = 广角相机 USB Audio。
+- 3.5mm 两个插孔当前都**空着**（`Mic Jack` / `Headphone Jack` = off）→ PulseAudio 的
+  analog 输出 profile 显示「可用性：否」。
+- 主机 DMI 型号是 `Default string`（白牌迷你主机）。
+
+### 麦克风采样的坑（实测）
+```
+arecord -D plughw:1,0 -c 2 -r 48000 → RMS=176  峰值=605   DC=-103   ✅ 正常环境声
+arecord -D plughw:1,0 -c 1 -r 48000 → RMS=21782 峰值=32768 DC=-17148 ❌ 满量程直流
+arecord -D hw:1,0     -c 1 -r 48000 → RMS=0     峰值=2                ❌ 全零
+```
+→ **必须 `-c 2 -r 48000`**（相机只在该 altset 下正常）；mono 路径是坏的。
+`/proc/asound/card1/stream0` 显示 capture 支持 22050/32000/48000（1ch 仅 48000）。
+
+### 要让车"说话"的三种接法
+1. **3.5mm 有源音箱/小喇叭**（最省事）：插上后 `aplay -D plughw:0,0`；
+   `fwr_voice/tts.py` 走的就是 `aplay`（可选 `-D device`），**不用改代码**。
+2. **USB 声卡 + 工业喇叭**：占一个 USB 口，但可推更大音量的 8Ω 喇叭。
+3. **蓝牙音箱**：AX201 支持 A2DP（已确认 `hci0` UP RUNNING、BlueZ 5.64），延迟 150~300 ms，
+   语音播报够用、别用于音画同步。
+
+### 未验证
+- 3.5mm 插孔实际出声（手上没插音箱，无法测）；插上后我会做一次 `speaker-test` + 空跑 TTS 验证。

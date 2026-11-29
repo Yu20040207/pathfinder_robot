@@ -492,6 +492,18 @@
     ⚠️ **链路探测不许 spawn `ip route get`**：每 5 s 一次会把广角从 20 拖到 13.4。
     **没人看就不转码**（只留 1 帧/秒原图给 `/snapshot.jpg`）。
   - 回归：`tests/test_mjpeg_wide_camera.py`（21 例）+ `tests/test_page_camera_switch.py`（8 例）。
+  - 🔊 **音频：有麦克风、没有喇叭（2026-11-29 实机查清）**
+    - 声卡：`card0 = HDA Intel PCH / ALC269VC`（只有 `Headphone Jack` + `Mic Jack` 两个插孔项，
+      **没有 `Speaker` 混音项 → 主控没有内置喇叭**，出声只能走 3.5mm 复合孔或 HDMI）；
+      `card1 = Xitech 5MP USB Camera / USB Audio` → **广角相机自带麦克风**。
+    - ⚠️ **广角相机的麦克风必须按立体声采集**：`arecord -D plughw:1,0 -c 2 -r 48000` 正常
+      （安静房间 RMS≈176、DC≈−103）；**`-c 1` 是坏的**（DC 偏移 −17000、RMS 2 万、峰值顶满）。
+      `hw:1,0` 直连则全零。PulseAudio 里的源就是
+      `alsa_input.usb-Xitech_5MP_USB_Camera_20250923107-02.analog-stereo`。
+    - 3.5mm 两个插孔当前都**没插**（`Mic Jack`/`Headphone Jack` = off）；插上耳麦后 PulseAudio
+      的 analog 输出 profile 才会从「不可用」变可用。
+    - `fwr_voice/tts.py` 走 `aplay`（可 `-D` 指定设备），所以**喇叭插 3.5mm 孔后
+      `aplay -D plughw:0,0` 直接能播**，不必改代码；蓝牙音箱则走 A2DP（AX201，延迟 150~300 ms）。
   - 🔌 **USB 口重排后的三条固定路径规则（2026-11-28 实机踩过，详见 `docs/hardware/vision.md` §3.9.3）**
     1. **电池表 CH340 的 udev 软链接钉在物理口**（`KERNELS=="3-2.3"`）：换口就要改
        `/etc/udev/rules.d/99-fwr-serial.rules`，否则 `/dev/jsy_meter` 消失 → 手机不显示电量；
