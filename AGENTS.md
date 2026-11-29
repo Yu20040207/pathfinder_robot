@@ -342,6 +342,24 @@
   3. 再启动目标栈；4. 状态上报 `mode` = `manual|nav|map|follow`（`_sync_mapping_mode` 每 5 s 按真实服务状态对账）。
 - ⚠️ 新增 launch 文件后必须 `colcon build --packages-select fwr_bringup --symlink-install`，
   否则 `ros2 launch` 报 `file 'xxx.launch.py' was not found in the share directory`。
+- 🛠 **构建只走 `scripts/build.sh`（2026-11-29 定规矩，两个坑都是违反它来的）**
+  - 脚本固定 `cd ros2_ws` + `colcon build --symlink-install`，用法：
+    `scripts/build.sh --packages-select fwr_bringup`。
+  - ⚠️ **不许在仓库根跑 colcon**：colcon 按 cwd 另建一套平行的 `build/ install/ log/`，
+    那套没有依赖包的 `package.sh` → `Failed to find .../share/<pkg>/package.sh` 直接失败
+    （2026-11-29 15:11 踩过，误建的那套已挪到车上 `/tmp/colcon-root-junk-*`）。
+    全部服务/脚本只认 `ros2_ws/install`，仓库根那套没人用。
+  - ⚠️ **不许不带 `--symlink-install`**：会把 `install/fwr_bringup/share/.../launch`
+    变成**真实拷贝**，launch 里靠 `__file__` 反推仓库根就算错 →
+    `_tf_gate()` 路径为空 → `python3 ''` 秒崩（日志只有 `can't find '__main__' module`）→
+    `collision_monitor` 永远 unconfigured → 手机一直「等待安全链（碰撞监控）」。
+    2026-11-29 14:41 蓝牙部署时正是这么踩的。
+  - `_repo_root()` 已改成**向上搜索**（源码布局/拷贝安装都能活，
+    回归 `tests/test_launch_repo_root.py`），但**仍推荐 symlink-install**：
+    否则改 launch/config/python 还得手工拷到 install（拷贝安装下 `ros2 run` 读的是 install 副本）。
+  - 这台车 `ros2_ws/install` 目前是**拷贝安装**（`fwr_bringup` 的 launch/python 是真实文件）。
+    哪天想彻底切成符号链接安装：备份 `install/fwr_bringup` + `build/fwr_bringup` 后
+    `scripts/build.sh --packages-select fwr_bringup`，失败用备份回滚（未做，属可选项）。
 - ⚠️ systemd 单元必须带 `Environment=HOME=/home/manbaout`（+ `ROS_LOG_DIR`/`FASTRTPS_...`），
   缺 HOME 会让节点报 `failed to configure logging: Failed to get logging directory` 后 abort
   （2026-11-24 fwr-base 起来就崩，就是这个）。

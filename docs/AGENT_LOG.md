@@ -14889,3 +14889,25 @@ chain_watchdog 已正常拉起（.venv/bin/python，说明 _repo_root 已回到�
 - ⚠️ **这台车的 `colcon build` 目前会失败**（`Failed to find .../share/<pkg>/package.sh`，
   多个包的 install 树缺该文件）。所以改 launch/python 之后仍要**手工同步到
   `ros2_ws/install/fwr_bringup/{share|lib}/...`**，否则跑的还是旧拷贝。
+
+### 2026-11-29 15:57 · 构建环境整理（只做零风险那一层）
+
+用户问「单独修一次构建环境怎么修、风险大吗」→ 诊断后发现**没有坏的构建环境**，是两套不同的坑：
+
+| 时间 | 情况 | 后果 |
+| --- | --- | --- |
+| 14:41 | 在 `ros2_ws/` 里 `colcon build` **不带 `--symlink-install`** | `install/.../share/.../launch` 变真实拷贝 → `_repo_root()` 算错 → 导航「等待安全链」 |
+| 15:11 | 在**仓库根**跑 `colcon build` | 按 cwd 另建平行 `build/ install/ log/`（108K/16K/360K），缺依赖 `package.sh` 必然失败 |
+
+**做了（用户选「只做 A」）**
+1. 仓库根误建的三套目录**移到** `/tmp/colcon-root-junk-<ts>/`（可回滚，不删）。
+   核对过 `deploy/systemd/*.service`、`scripts/*.sh` **全部只引用 `ros2_ws/install`**。
+2. 新增 `scripts/build.sh`：固定 `cd ros2_ws` + `colcon build --symlink-install`，
+   带防呆提示（发现仓库根残留工作区会警告）。已部署到车上并 `bash -n` 通过。
+3. `AGENTS.md` 写入规矩（不许在仓库根 build、不许不带 `--symlink-install`）。
+
+**验证**
+- `fwr-base / fwr-nav / fwr-ble / fwr-media` 全部 `active`（清理没影响任何服务）。
+- `cd ros2_ws && colcon list` 仍 **15** 个包；`ros2_ws/install` 完好（40M）。
+
+**没做（用户没选，随时可做）**：把 `fwr_bringup` 重建成符号链接安装（B，中低风险、可备份回滚）。
