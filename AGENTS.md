@@ -266,6 +266,17 @@
     它是**丢弃式**不是限幅，写小了等于把车钉死；回归
     `test_auto_command_gate.py::test_cap_covers_nav_cruise_speed` 已钉住"闸门上限 ≥ 配置速度"。
     `MAX_BOOSTED_LINEAR (.20)` 只约束 `speed_scale>1` 的倍速，不倍速时按 `MAX_LINEAR_MPM` 放行。
+  - 🧭 **「雷达和地图不重合 / 左右轮反向」先量位姿，别先怀疑速度（2026-11-29 窄房间事故）**
+    - 工具：`tools/check_pose_fit.py`（车上 `python3`，只读）→ 打印"扫描点平均离最近墙距离"
+      和最优刚体偏移。**<10 cm 算准，20 cm 以上基本就是位姿漂了**；事故当场 35.5 cm
+      （最优偏移 `dx +0.30 dy −1.00 dyaw +12°`），重新定位后 5.8~7.2 cm。
+    - **左右轮反向 = `behavior_server` 的 `spin` 恢复行为**（日志 `Running spin`），
+      不是故障；它由 `planner_server: no valid path found` 触发。
+    - 全局代价地图**不再吃实时扫描**（`global_costmap.obstacle_layer.enabled: false`，
+      2026-11-29 起）：位姿一漂，实时扫描会把"幽灵墙"标进全局图 → 规划失败 → 旋转 → 更漂。
+      实时障碍只在 `/local_costmap` 和 `collision_monitor` 里。回退就是把该 `enabled` 改回 true。
+    - 恢复旋转 `max_rotational_vel 0.5 rad/s`、AMCL `max_beams 180` / `update_min_a 0.05`。
+    - 多文件上传一律逐个 `scp` 并 `md5sum` 比对（曾用一条管道把第二个 yaml 写成 0 字节）。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
   - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
     的停车多边形（只停不减速）。
