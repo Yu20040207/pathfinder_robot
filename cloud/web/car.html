@@ -4131,10 +4131,7 @@ async function bleConnect() {
   if (!BLE_OK) { showToast(BLE_HELP[BLE_WHY] || '本页用不了网页蓝牙', false); return false; }
   if (bleRxChar) return true;
   try {
-    bleDev = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: 'fwr-' }],
-      optionalServices: [BLE_SERVICE],
-    });
+    bleDev = await bleRequestDevice();
   } catch (e) {
     const nm = (e && e.name) || 'Error';
     if (nm === 'NotFoundError') {
@@ -4168,6 +4165,36 @@ async function bleConnect() {
     bleReset();
     return false;
   }
+}
+
+/* 2026-11-29 现场：设备框弹出来了，但**列表里没有 fwr-n305-ctl**
+   → 要么车端广播里没有可匹配的字段，要么名字筛选没对上。
+   三级筛选，逐级放宽，最后一级列出**附近全部**蓝牙设备（车端一定会出现）：
+     ① services:[UUID]（车端广播里带了服务 UUID，最准）
+     ② namePrefix:'fwr-'（广播名）
+     ③ acceptAllDevices（兜底，用户自己从列表里认）
+   只在"没搜到"（耗时很短就 NotFoundError）时才降级；用户主动取消不再骚扰。 */
+async function bleRequestDevice() {
+  const tiers = [
+    { filters: [{ services: [BLE_SERVICE] }] },
+    { filters: [{ namePrefix: 'fwr-' }] },
+    { acceptAllDevices: true },
+  ];
+  let lastErr = null;
+  for (let i = 0; i < tiers.length; i++) {
+    const opt = Object.assign({}, tiers[i], { optionalServices: [BLE_SERVICE] });
+    const t0 = Date.now();
+    try {
+      return await navigator.bluetooth.requestDevice(opt);
+    } catch (e) {
+      lastErr = e;
+      const quick = (Date.now() - t0) < 2000;      // 秒回 = 没匹配到设备（不是用户取消）
+      if (!e || e.name !== 'NotFoundError' || !quick) throw e;
+      if (i === 0) showToast('按服务 UUID 没搜到，改用名字再试…', false);
+      if (i === 1) showToast('按名字也没搜到，下面列出附近全部蓝牙设备', false);
+    }
+  }
+  throw lastErr;
 }
 
 /* 建立 GATT 并取句柄（首次连接和断线重连共用） */

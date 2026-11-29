@@ -14738,3 +14738,31 @@ ECS `/opt/jc/web/car.html` 233370 B，md5 `888b2efa…`；
 
 **仍未定因**：32 s 断开是手机侧（切后台/系统省电/Chrome 回收）还是 2.4 GHz 共存，
 需要在车端跑 `btmon` 看 HCI Disconnect Complete 的 reason code 才能判定。
+
+### 2026-11-29 15:09 · 真因：手机断开后广播没恢复（车没在广播，所以设备框空白）
+
+**抓包实证（btmon，重启 fwr-ble 时）**
+```
+LE Set Extended Advertising Data   (0x0037) Status: Success
+    128-bit Service UUIDs (complete): 1 entry  + TX power 7 dBm
+LE Set Extended Scan Response Data (0x0038) Status: Success
+    Name (complete): fwr-n305-ctl
+LE Set Extended Advertising Enable (0x0039) Status: Success
+    Extended advertising: Enabled, sets 1, handle 0x01
+```
+→ 广播数据**本身是对的**（UUID 在 ADV、名字在 scan response）。
+
+**根因**：15:00:48 手机断开时，内核报
+`Bluetooth: hci0: Opcode 0x2039 failed: -38`（0x2039 = 上面的 Ext Adv Enable）。
+之后 `LEAdvertisingManager1.ActiveInstances` 一直是 **0**，即**车根本没在广播**，
+所以 15:01–15:09 这段时间无论换什么筛选都搜不到；`systemctl restart fwr-ble` 后
+`ActiveInstances` 立刻回到 1，广播恢复。
+（15:00:15 那次能连上，正说明广播和名字筛选本来都是好的。）
+
+**车端修复（未部署）**：`ble_ctrl_bridge` 新增 5 s 广播看门狗 `_guard_adv`：
+查 `ActiveInstances`，为 0 就 `UnregisterAdvertisement` + `RegisterAdvertisement` 重注册；
+恢复时打 `广播已恢复`，失败每 30 s 最多抱怨一次。不碰 GATT、不发速度。
+回归：`tests/test_ctrl_link.py::test_ble_node_guards_advertising_instance`（42 例通过）。
+
+**页面**：`bleRequestDevice()` 三级筛选（服务 UUID → 名字 → 列出附近全部）已部署
+（240761 B，md5 `054f45b6…`），用于以后一眼区分"筛选没对上"和"车没广播"。

@@ -124,6 +124,30 @@ def test_picker_has_three_options():
     assert 'id="linkPickerClose"' in picker
 
 
+def test_ble_device_search_escalates_filters():
+    """2026-11-29 现场：真实 Chrome 里设备框弹出来了，但列表里**没有 fwr-n305-ctl**。
+    只按名字/服务筛选都可能搜不到，必须逐级放宽到"列出附近全部设备"，
+    否则用户永远看不到车端。"""
+    html = page()
+    assert 'async function bleRequestDevice()' in html
+    assert 'services: [BLE_SERVICE]' in html        # ① 服务 UUID 筛选
+    assert "namePrefix: 'fwr-'" in html             # ② 名字筛选
+    assert 'acceptAllDevices: true' in html         # ③ 全量兜底
+    assert 'optionalServices: [BLE_SERVICE]' in html
+    # 只在"秒回没搜到"时降级，用户主动取消不许连环弹框
+    assert 'quick' in html and '< 2000' in html
+
+
+def test_ble_node_guards_advertising_instance():
+    """2026-11-29 实机：手机断开后 BlueZ 再开广播失败（0x2039 -38），
+    ActiveInstances 归 0 → 车彻底搜不到。节点必须自己巡检并重新注册。"""
+    src = (ROOT / 'ros2_ws/src/fwr_bringup/fwr_bringup/ble_ctrl_bridge.py').read_text(encoding='utf-8')
+    assert 'ActiveInstances' in src
+    assert 'GLib.timeout_add_seconds(5, _guard_adv)' in src
+    assert 'RegisterAdvertisement(adv.PATH, {})' in src
+    assert 'UnregisterAdvertisement(adv.PATH)' in src
+
+
 def test_ble_auto_reconnects_after_drop():
     """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
     页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""

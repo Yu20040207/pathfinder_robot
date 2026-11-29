@@ -305,6 +305,45 @@ def main() -> int:
             return True                  # True = 继续定时
 
         GLib.timeout_add(500, _push_state)
+
+        # ⚠️ 2026-11-29 实机踩到：手机断开后，BlueZ 想重新打开广播时
+        # `LE Set Extended Advertising Enable (0x2039)` 报 `-38`，广播从此一直是"关"的
+        # （`ActiveInstances` 变 0），手机**再也搜不到 fwr-n305-ctl**，页面设备框空白。
+        # 重启 fwr-ble 才能恢复 → 这里每 5 s 巡检一次，掉了就地重新注册。
+        adv_lost = {'n': 0, 'logged': 0}
+
+        def _guard_adv():
+            try:
+                adp2 = bus.get_object(BLUEZ, f'/org/bluez/{bridge.adapter}')
+                props = dbus_mod.Interface(adp2, 'org.freedesktop.DBus.Properties')
+                active = int(props.Get(f'{BLUEZ}.LEAdvertisingManager1',
+                                       'ActiveInstances'))
+            except Exception:                 # noqa: BLE001
+                return True                   # 查询失败不算"广播掉了"
+            if active > 0:
+                if adv_lost['n']:
+                    bridge.get_logger().info('广播已恢复（ActiveInstances>=1）')
+                adv_lost['n'] = 0
+                return True
+            adv_lost['n'] += 1
+            try:
+                leadv2 = dbus_mod.Interface(adp2, f'{BLUEZ}.LEAdvertisingManager1')
+                try:
+                    leadv2.UnregisterAdvertisement(adv.PATH)
+                except Exception:             # noqa: BLE001
+                    pass                      # 没注册上/已被回收，忽略
+                leadv2.RegisterAdvertisement(adv.PATH, {})
+                if adv_lost['n'] - adv_lost['logged'] >= 1:
+                    adv_lost['logged'] = adv_lost['n']
+                    bridge.get_logger().warn(
+                        '广播实例掉了（ActiveInstances=0）→ 已重新注册，第 %d 次',
+                        adv_lost['n'])
+            except Exception as e:            # noqa: BLE001
+                if adv_lost['n'] % 6 == 1:    # 每 30 s 最多抱怨一次
+                    bridge.get_logger().warn('广播重注册失败：%s', e)
+            return True
+
+        GLib.timeout_add_seconds(5, _guard_adv)
         GLib.MainLoop().run()
     except KeyboardInterrupt:
         pass
