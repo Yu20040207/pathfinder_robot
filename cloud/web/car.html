@@ -151,6 +151,9 @@
             line-height: 1; padding: 0; }
   .mapDel:active { background: #3d1a1d; }
   .mapSrc { font-size: 11px; color: #8b949e; }
+  /* 2026-11-29：控制链路的"为什么用不了蓝牙"是多行说明，必须保留换行 */
+  #linkPickerNote { white-space: pre-line; line-height: 1.5; font-size: 12px;
+                    color: #c9d1d9; }
   #mapPickerClose { padding: 12px 6px; border-radius: 10px; font-size: 14px;
                     border: 1px solid #238636; background: rgba(22,27,34,.92);
                     color: #3fb950; }
@@ -3967,7 +3970,28 @@ $('armCard').onclick = () => {
 const BLE_SERVICE = '6f776572-626c-6500-8000-00805f9b34fb';
 const BLE_RX = '6f776572-626c-6501-8000-00805f9b34fb';
 const BLE_TX = '6f776572-626c-6502-8000-00805f9b34fb';
-const BLE_OK = !!navigator.bluetooth && !/iPad|iPhone|iPod/.test(navigator.userAgent);
+/* ⚠️ 2026-11-29 现场踩到：Web Bluetooth 是 [SecureContext] API，
+   **只在 HTTPS（或 localhost）页面存在**。我们的页面走 `http://8.163.69.109/car/`，
+   于是 Android 上 `navigator.bluetooth` 直接是 undefined——不是设备不支持，
+   是浏览器对 HTTP 关掉了这个 API。这里必须把原因分清楚，不能再笼统提示
+   "此手机不支持蓝牙"（用户会以为是平板的锅）。
+   三种情况：
+     ios      → iPhone/iPad 的浏览器真的没有 Web Bluetooth（Safari/Chrome 都一样）
+     insecure → 页面是 HTTP：Android Chrome 需要把本页加进"不安全来源白名单"
+     browser  → 其他浏览器（微信/系统自带 WebView）压根没这个 API，要装 Chrome */
+const BLE_UA = navigator.userAgent || '';
+const BLE_IOS = /iPad|iPhone|iPod/.test(BLE_UA)
+  || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+const BLE_OK = !!navigator.bluetooth;
+const BLE_WHY = BLE_OK ? '' : (BLE_IOS ? 'ios'
+  : (!window.isSecureContext ? 'insecure' : 'browser'));
+const BLE_ORIGIN = location.origin;
+const BLE_HTTP_ALT = 'https://8.163.69.109:8443/car/';
+const BLE_HELP = {
+  ios: 'iPad/iPhone 的浏览器不支持网页蓝牙（Safari 和 iOS 版 Chrome 都不行），只能用 WiFi 或 4G。',
+  insecure: '当前页面是 HTTP，浏览器把网页蓝牙关掉了（这是浏览器的安全限制，不是平板问题）。',
+  browser: '这个浏览器没有网页蓝牙 API（微信 / 系统自带浏览器都没有），请用 Android 的 Chrome 打开本页。',
+};
 let ctrlLink = (localStorage.getItem('fwr_ctrl_link') || 'wifi');
 let bleDev = null, bleRxChar = null, bleTxChar = null;
 let linkActual = '', bleSrvReady = false;
@@ -3996,18 +4020,32 @@ function openLinkPicker() {
   $('linkWifiNote').textContent = '（云控制 · 实际在走 ' + actual + '）';
   $('link4gNote').textContent = linkActual === '4g' ? '（当前确实走 4G）' : '（4G 当前没在用）';
   const bleOpt = $('linkOptBle');
+  const note = $('linkPickerNote');
   if (!BLE_OK) {
     bleOpt.disabled = true;
-    $('linkBleNote').textContent = '（此手机不支持网页蓝牙）';
+    $('linkBleNote').textContent = '（本页用不了网页蓝牙）';
+    // 诊断一行：让用户能看到"页面是 HTTP 还是 HTTPS、API 在不在"
+    const diag = '页面 ' + (window.isSecureContext ? 'HTTPS/安全' : 'HTTP/非安全')
+      + ' · 蓝牙API ' + (navigator.bluetooth ? '有' : '无');
+    note.textContent = BLE_HELP[BLE_WHY] + '（' + diag + '）';
+    if (BLE_WHY === 'insecure') {
+      // Android Chrome 可以把这个 HTTP 来源手动标成"可信"，之后蓝牙 API 才会出现
+      note.textContent += '\n\n开法（Android Chrome，2 分钟）：'
+        + '\n1. 地址栏输入 chrome://flags/#unsafely-treat-insecure-origin-as-secure'
+        + '\n2. 选 Enabled，在输入框里填 ' + BLE_ORIGIN
+        + '\n3. 右下角点 Relaunch 重启浏览器'
+        + '\n4. 回到本页刷新，再点「蓝牙」'
+        + '\n\n另一条路：用 ' + BLE_HTTP_ALT + ' 打开（证书告警点「继续前往」），'
+        + '那是 HTTPS，蓝牙 API 本来就在。';
+    }
   } else {
     bleOpt.disabled = false;
     $('linkBleNote').textContent = bleRxChar ? '（已连接）' : '（点选后弹出蓝牙授权）';
+    note.textContent = '';
   }
   document.querySelectorAll('#linkPicker .mapItem').forEach((btn) => {
     btn.classList.toggle('sel', btn.dataset.link === ctrlLink);
   });
-  $('linkPickerNote').textContent = BLE_OK
-    ? '' : 'iOS 的 Safari 不支持网页蓝牙，只能选 WiFi 或 4G。';
   $('linkPicker').classList.remove('hidden');
 }
 
@@ -4028,7 +4066,7 @@ async function chooseCtrlLink(k) {
 }
 
 async function bleConnect() {
-  if (!BLE_OK) { showToast('此手机不支持网页蓝牙（需要 Android Chrome）', false); return false; }
+  if (!BLE_OK) { showToast(BLE_HELP[BLE_WHY] || '本页用不了网页蓝牙', false); return false; }
   if (bleRxChar) return true;
   try {
     bleDev = await navigator.bluetooth.requestDevice({

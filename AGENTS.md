@@ -271,6 +271,15 @@
   - 页面 `bleConnect()` 用 `navigator.bluetooth.requestDevice({namePrefix:'fwr-'})`，
     UUID 车端/页面**必须逐字符一致**（`tests/test_ctrl_link.py::test_ble_uuids_match_car_side` 钉死）：
     `SERVICE 6f776572-626c-6500-…`、`RX 6f776572-626c-6501-…`（手机写）、`TX …6502…`（notify）。
+  - ⚠️ **Web Bluetooth 是 [SecureContext] API：只在 HTTPS（或 localhost）页面存在**。
+    我们的页面走 `http://8.163.69.109/car/` → Android 上 `navigator.bluetooth` **是 undefined**，
+    2026-11-29 现场就是被误判成"平板不支持蓝牙"。真实可走的路只有两条：
+    ① Android Chrome 把本页加白名单（`chrome://flags/#unsafely-treat-insecure-origin-as-secure`
+    填页面 origin → Relaunch）；② 用 HTTPS 打开（`https://8.163.69.109/car/`，
+    证书是给 `jccontrol.xyz` 签的 → 会告警，点「继续前往」后 `isSecureContext` 为真）。
+    ⚠️ **域名 `jccontrol.xyz` 在大陆不可用**（443/8443 都被 RST），所以不能靠它的有效证书。
+    页面必须按 `isSecureContext` / `navigator.bluetooth` / iOS 三种原因分别提示
+    （`BLE_WHY` + `BLE_HELP`），别再说"此手机不支持蓝牙"。
   - ⚠️ **iOS Safari 没有 Web Bluetooth** → 蓝牙选项置灰并提示；只有 Android Chrome 能用。
   - 蓝牙必须由**用户手势**发起（点选项），刷新后**不恢复**蓝牙选择（回落 WiFi），
     否则会出现"界面说蓝牙、其实没连"的假状态。

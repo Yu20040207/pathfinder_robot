@@ -149,6 +149,22 @@ def test_ble_uuids_match_car_side():
         assert m_page.group(1) == m_node.group(1), f'{name} UUID 不一致'
 
 
+def test_ble_unavailable_reason_is_diagnosed():
+    """2026-11-29 现场：安卓平板也说"不支持蓝牙"。真因是页面走 HTTP ——
+    Web Bluetooth 是 [SecureContext] API，HTTP 页面上 `navigator.bluetooth` 根本不存在。
+    页面必须区分 iOS / HTTP / 其他浏览器三种情况，不能笼统说"设备不支持"。"""
+    html = page()
+    assert 'window.isSecureContext' in html
+    assert "BLE_WHY" in html and "'insecure'" in html
+    assert 'BLE_HELP' in html
+    # 必须给出 Android Chrome 白名单的具体入口
+    assert 'unsafely-treat-insecure-origin-as-secure' in html
+    # 也给出 HTTPS 备选（443 上的自签/域名证书，点继续前往即可）
+    assert 'https://8.163.69.109:8443/car/' in html or 'https://8.163.69.109/car/' in html
+    # 多行说明要能显示换行
+    assert '#linkPickerNote { white-space: pre-line' in html
+
+
 def test_page_ble_write_uses_ttl():
     """蓝牙指令必须带 ttl_ms：车端 parse_command 靠它查过期，不带就是默认 800 ms —— 显式给。"""
     html = page()

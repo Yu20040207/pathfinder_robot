@@ -14652,3 +14652,33 @@ arecord -D hw:1,0     -c 1 -r 48000 → RMS=0     峰值=2                ❌ �
 - [ ] 蓝牙链路下的实际延迟/丢包
 - [ ] iPhone 上三个选项的显示（蓝牙应置灰 + 提示）
 - [ ] `link_actual` 在 4G 接管时显示 4G（4G 仍零回包，只能验 WiFi 侧）
+
+## 2026-11-29 14:48 · 「控制链路 → 蓝牙」在安卓平板也显示不可用（真因：HTTP 页面）
+
+### 现象与真因
+用户在安卓平板上也看到「手机不支持蓝牙」。真因**不是设备**：Web Bluetooth 是
+`[SecureContext]` API，**只在 HTTPS / localhost 页面存在**。我们的页面是
+`http://8.163.69.109/car/` → `navigator.bluetooth === undefined`。
+上一版 `BLE_OK` 只看 `navigator.bluetooth`，就把"HTTP 被关掉"错报成"设备不支持"。
+
+### 现场核过的事实
+- `http://8.163.69.109/car/` → **200**（能用，但非安全上下文）。
+- `https://8.163.69.109/...` → TLS 握手 OK 但 **404**：443 只有 `jccontrol.xyz` 的 server 块，
+  没有 `/car/` 路由（80 上那个 `jc-car` 才是 `default_server` 并带 `/car/ /api/ /ws/`）。
+- `https://jccontrol.xyz:8443/car/` → **连接被重置**（大陆对域名 SNI 的拦截，与端口无关）。
+- 证书是 Let's Encrypt 给 `jccontrol.xyz` 的 → 用 IP 访问必然告警，但点「继续前往」后
+  `isSecureContext` 为真（Web Bluetooth 可用）。
+
+### 页面改动（未部署）
+- `BLE_WHY` 三分类：`ios` / `insecure` / `browser`，`BLE_HELP` 分别给原因。
+- 弹层里多一行**诊断**：`页面 HTTP/非安全 · 蓝牙API 无`，并给出两条可行路径：
+  ① Android Chrome 白名单（`chrome://flags/#unsafely-treat-insecure-origin-as-secure` 填 origin → Relaunch）；
+  ② 改用 HTTPS 打开（证书告警点继续）。
+- `#linkPickerNote { white-space: pre-line }`（多行说明要保留换行）。
+- 回归：`tests/test_ctrl_link.py::test_ble_unavailable_reason_is_diagnosed`（38 例通过）。
+
+### 待用户决定
+- A（推荐，2 分钟/设备）：Android Chrome 加白名单，HTTP 页面即可用蓝牙。
+- B（要改云端 nginx + 需要用户点证书告警）：给 443 加一个 `default_server` HTTPS 块
+  （复用现有证书）把 `/car/ /api/ /ws/` 暴露出来，之后所有安卓设备走 `https://8.163.69.109/car/`。
+  代价：每次首次访问要点「继续前往」；相机将自动走同源中继（LAN 直连的 http 会被混合内容拦掉）。
