@@ -58,17 +58,26 @@ def test_costmaps_use_real_lidar_and_no_voxel():
     assert local['obstacle_layer']['scan']['topic'] == '/scan_mapping'
 
 
-def test_global_costmap_does_not_mark_live_scans():
-    """2026-11-29 事故：全局层用实时扫描标障碍，位姿一漂就长出"幽灵墙"。
+def test_global_costmap_marks_obstacles_only_near_field():
+    """2026-11-29 事故：全局层用 2.5 m 实时扫描标障碍，位姿一漂就长出"幽灵墙"。
 
     现场：AMCL 位姿漂 1.0 m / 12° → 实时扫描被按错位姿标进全局代价地图 →
     `no valid path found` ×5 → `spin` 恢复 ×5（左右轮反向）→ 旋转再带偏位姿。
-    现在全局规划只认静态地图 + 膨胀；实时障碍交给局部代价地图和 collision_monitor。
-    回退只需把 `enabled` 改回 true（`observation_sources` 原样保留）。
+    位姿误差随距离线性放大：12° 偏航在 1.2 m 处差 25 cm、2.5 m 处差 52 cm、3 m 处差 63 cm。
+
+    所以**保留障碍层（要能绕开突然出现的人/箱子）但只标近场**：1.2 m 标记 / 1.5 m 射线。
+    改回 2.5 m 会把事故请回来；关掉则丢掉绕行能力（车只在 front_stop 前干等）。
     """
     data = yaml.safe_load((ROOT / 'config' / 'real_nav2.yaml').read_text())
     glob = data['global_costmap']['global_costmap']['ros__parameters']
-    assert glob['obstacle_layer']['enabled'] is False
+    layer = glob['obstacle_layer']
+    assert layer['enabled'] is True, '关掉全局障碍层 → 突然出现的障碍无法绕行'
+    for source in ('scan', 'scan_rear'):
+        # raytrace 必须 ≥ 标记距离，否则刚标上的格子会被同一条射线清掉
+        assert layer[source]['obstacle_max_range'] <= 1.2
+        assert layer[source]['raytrace_max_range'] <= 1.5
+        assert layer[source]['raytrace_max_range'] >= layer[source]['obstacle_max_range']
+        assert layer[source]['marking'] is True
     # 局部层必须继续吃实时扫描（近场安全不能丢）
     local = data['local_costmap']['local_costmap']['ros__parameters']
     assert local['obstacle_layer']['enabled'] is True

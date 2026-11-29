@@ -338,25 +338,30 @@ global_costmap:
       # 现在由 frontier_explorer 的**周期性清空**（costmap_clear_period_s，默认 10 s）解决：
       # 清空后下一帧扫描会立刻重新标记当前真实障碍，累积的陈旧标记被一并清掉。
       #
-      # ⚠️ 2026-11-29 17:0x（现场事故后**反转上面这条**）：全局层停用实时扫描。
+      # ⚠️ 2026-11-29 17:0x（现场事故）：**只近场标障碍**，不再用 2.5 m 远距离标记。
       # 事故链：AMCL 位姿在窄房间里漂了 ~1.0 m / 12°（实测：当前位姿下扫描点平均
       # 离最近墙 35.5 cm；把位姿平移 (0.3,-1.0) m、转 +12° 后平均 0.9 cm）→
       # 实时扫描被按**错的位姿**标进全局代价地图 → 走廊上长出"幽灵墙" →
       # `planner_server: no valid path found`（5 次）→ behavior_server `spin`（5 次，
       # 就是现场看到的"左右轮反向"）→ 旋转又带偏位姿 → 正反馈.
-      # `obstacle_max_range 2.5` 是关键放大器：3 m 处一个点，12° 偏航就差 0.6 m。
-      # 现在：**全局规划只认静态地图（+膨胀）**，实时障碍只保留在局部代价地图
-      # （`local_costmap` 的 obstacle_layer 原样保留）和 `collision_monitor` 里。
-      # 回退方式：`enabled: true` 即可（`observation_sources` 原样留着）；
-      # 若出现"路径穿过临时障碍 → 车在 front_stop 前干等"，改为只近场标障碍
-      # （`obstacle_max_range: 1.2` / `raytrace_max_range: 1.5`）比全开更稳。
+      #
+      # 为什么不是"关掉"也不是"留 2.5 m"，而是 1.2 m：
+      #   关掉 → 突然出现的障碍（人/箱子）全局图看不见 → 只会在 front_stop 前干等，
+      #          不能绕行（用户 2026-11-29 明确要求保留绕行能力）；
+      #   2.5 m → 位姿偏 12° 时，2.5 m 处一个点就差 52 cm、3 m 处差 63 cm，
+      #          幽灵墙横在走廊上直接把路封死（事故形态）；
+      #   1.2 m → 同样的 12° 只差 25 cm（≈半个车宽），而且幽灵墙只出现在车周一小圈，
+      #          那里本来就有局部代价地图 + collision_monitor 兜底；远走廊永远是干净的。
+      #   障碍进到 1.2 m 就会出现在全局图 → 规划器下一次（1 Hz）重规划就能绕开。
+      # 配合 `frontier_explorer` 的周期性清空（`costmap_clear_period_s`，默认 10 s），
+      # 陈旧标记最多存活 10 s。
       plugins:
       - static_layer
       - obstacle_layer
       - inflation_layer
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
-        enabled: false
+        enabled: true
         # 2026-11-18 双雷达：车头 scan_mapping（260→220°）+ 车尾 scan_rear_mapping（220°）。
         # 两路各 220°，并集 360°；obstacle_layer 原生支持多源，不需要合并节点。
         observation_sources: scan scan_rear
@@ -366,9 +371,10 @@ global_costmap:
           clearing: true
           marking: true
           data_type: LaserScan
-          raytrace_max_range: 3.0
+          # 2026-11-29：3.0/2.5 → **1.5/1.2**（近场标记，位姿误差随距离线性放大）
+          raytrace_max_range: 1.5
           raytrace_min_range: 0.0
-          obstacle_max_range: 2.5
+          obstacle_max_range: 1.2
           obstacle_min_range: 0.0
           observation_persistence: 0.0
           expected_update_rate: 0.0
@@ -378,9 +384,10 @@ global_costmap:
           clearing: true
           marking: true
           data_type: LaserScan
-          raytrace_max_range: 3.0
+          # 同 scan：近场 1.5/1.2（车尾盲区本来就靠 rear_guard + 倒车 0.12 m/s 兜底）
+          raytrace_max_range: 1.5
           raytrace_min_range: 0.0
-          obstacle_max_range: 2.5
+          obstacle_max_range: 1.2
           obstacle_min_range: 0.0
           observation_persistence: 0.0
           expected_update_rate: 0.0
