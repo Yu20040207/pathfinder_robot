@@ -14851,3 +14851,41 @@ BlueZ 收到的配对确认**没人处理** → 超时。
 - 安全兜底：指令 `ttl 800 ms` + 车端 `_slew` 软停，页面被杀/断链 0.8 s 内停。
 
 - 部署：242878 B，md5 `b1f70cf6…`，80/443 一致。回归 46 例（`test_ble_works_when_cloud_is_down`）。
+
+### 2026-11-29 15:52 · 导航「一直等待安全链」：是我们蓝牙部署把 install 变成拷贝安装导致的
+
+用户问「是不是加了蓝牙功能导致的」→ **是**（间接）。
+
+**事故链**
+1. 14:41 部署蓝牙节点时在车上跑了 `colcon build --packages-select fwr_bringup`
+   **没带 `--symlink-install`** → `install/fwr_bringup/share/fwr_bringup/launch/`
+   （目录 mtime **11-29 14:41** 实锤）从「符号链接指向源码树」变成**真实拷贝**。
+2. launch 里的 `_repo_root()` 写死 `Path(__file__).resolve().parents[4]`：
+   - 符号链接时 = 仓库根 ✅
+   - 拷贝安装时 = `.../ros2_ws/install` ❌（那里没有 `tools/`）
+3. 于是 `_tf_gate()` 返回**空字符串** → `cmd=[python3, '', '--node-name', ...]`
+   → 日志只有一行 `python3: can't find '__main__' module in '<仓库根>'`
+   （launch 把它记成 `[python3-10] process has died`，**非常难认**）。
+4. `tf_gate_activate.py` 是 launch 里**唯一**负责激活 `collision_monitor_forward` 的东西
+   （没有 `lifecycle_manager_collision`）→ 监控永远 `unconfigured` →
+   `/cmd_vel_auto_forward_filtered` 无输出 → 手机端永远「等待安全链（碰撞监控）就绪」。
+   `_watchdog()` 同理返回空 → `chain_watchdog` 也被静默关掉。
+
+**修复**
+- 三个 launch（`real_navigation` / `real_mapping` / `real_auto_mapping`）的 `_repo_root()`
+  改为**从本文件向上搜索**（先找同时有 `tools/` + `ros2_ws/` 的目录，再退化为只要有 `tools/`），
+  符号链接安装与拷贝安装都成立；最后才回落到老的 `parents[4]`。
+- `_tf_gate()` 找不到脚本时**抛异常并说明原因**，不再退化成 `python3 ''` 静默爆炸。
+- 回归：`tests/test_launch_repo_root.py`（3 例：源码布局 / **拷贝安装布局** / 禁止再写死 `parents[4]`）。
+
+**实机验证（15:52 重启 fwr-nav 后）**
+```
+[tf_gate_activate]: TF laser_front→base_footprint 已稳定（等了 2.3 s）→ 激活 collision_monitor_forward
+[tf_gate_activate]: collision_monitor_forward 激活完成：active（总耗时 2.8 s）
+/cmd_vel_auto_forward_filtered 平均 20.1 Hz（min 0.044 / max 0.051 / std 0.0013）
+chain_watchdog 已正常拉起（.venv/bin/python，说明 _repo_root 已回到仓库根）
+```
+- 唯一残留报错：`room_labels: cannot load .../maps/rooms.yaml`（缺文件，与本次无关）。
+- ⚠️ **这台车的 `colcon build` 目前会失败**（`Failed to find .../share/<pkg>/package.sh`，
+  多个包的 install 树缺该文件）。所以改 launch/python 之后仍要**手工同步到
+  `ros2_ws/install/fwr_bringup/{share|lib}/...`**，否则跑的还是旧拷贝。

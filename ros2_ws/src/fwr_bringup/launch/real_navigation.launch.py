@@ -16,9 +16,25 @@ from launch_ros.actions import Node
 from nav2_common.launch import RewrittenYaml
 
 def _repo_root():
-    # symlink-install 下 __file__ 指向源码树，parents[4] 是仓库根
+    """仓库根：从本文件**向上搜索**，符号链接安装/拷贝安装都成立。
+
+    ⚠️ 原来写死 `Path(__file__).resolve().parents[4]`，只在 `--symlink-install`
+    下才对（那时 __file__ 指向源码树）。2026-11-29 蓝牙部署时误用不带
+    `--symlink-install` 的 `colcon build`，`install/fwr_bringup/share/.../launch`
+    变成**真实拷贝** → parents[4] 算出 `.../install`，那里没有 `tools/` →
+    工具脚本路径变空字符串 → `python3 ''` 当场崩 →
+    `tf_gate_activate.py` 没跑 → `collision_monitor` 永远 unconfigured →
+    手机端永远「等待安全链（碰撞监控）就绪」。
+    """
     from pathlib import Path
-    return Path(__file__).resolve().parents[4]
+    here = Path(__file__).resolve()
+    for base in here.parents:                    # 严格：仓库根同时有 tools/ 和 ros2_ws/
+        if (base / 'tools').is_dir() and (base / 'ros2_ws').is_dir():
+            return base
+    for base in here.parents:                    # 宽松：只要有 tools/
+        if (base / 'tools').is_dir():
+            return base
+    return here.parents[4] if len(here.parents) > 4 else here.parent
 
 
 def _watchdog():
@@ -28,9 +44,18 @@ def _watchdog():
 
 
 def _tf_gate():
+    """激活碰撞监控的脚本；**找不到就抛异常**。
+
+    以前返回空字符串 → `python3 ''` → 进程立刻死，日志只有一行
+    `can't find '__main__' module`，现象却是"导航一直等待安全链"，很难查。
+    """
     from pathlib import Path
     p = _repo_root() / 'tools' / 'tf_gate_activate.py'
-    return str(p) if Path(p).is_file() else ''
+    if not Path(p).is_file():
+        raise RuntimeError(
+            f'找不到 {p}：install 可能是拷贝安装（用 colcon build --packages-select '
+            'fwr_bringup --symlink-install 重装，或确认仓库根下 tools/ 存在）')
+    return str(p)
 
 
 def _py():
