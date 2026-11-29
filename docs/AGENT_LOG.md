@@ -15222,3 +15222,31 @@ motion_enabled = True（页面开着的门，未动）
 回归 `test_global_costmap_marks_obstacles_only_near_field` 钉住：
 `enabled` 必须 true、标记 ≤1.2、射线 ≤1.5 且 ≥ 标记距离；单测 42 passed。
 ⚠️ 近场标记的**实车绕行**尚未验证（要现场有人/箱子走进 1.2 m 才能确认），记为未验证。
+
+### 2026-11-29 17:2x · 导航速度回退 0.30 → 0.20（用户要求），保留全部优化
+
+**用户要求逐字**：「还是改回之前0.2的那个版本吧，记住把0.3之后改的也改回去，优化的就不用改」
+
+**回退的（0.30 直接相关，三处必须一起）**
+| 位置 | 0.30 值 | 回退为 |
+| --- | --- | --- |
+| `real_nav2.yaml` `FollowPath.desired_linear_vel` | 0.30 | **0.20** |
+| `real_nav2.yaml` `velocity_smoother.max_velocity[0]` | 0.30 | **0.20** |
+| `auto_command_gate.MAX_LINEAR_MPM` | 0.30 | **0.20** |
+
+`auto_command_gate.MAX_BOOSTED_LINEAR` 保持 0.20（它只约束 `speed_scale>1` 的倍速；
+导航 0.20 + `speed_scale=1.0` 时走 `MAX_LINEAR_MPM` 分支，与回退前语义等价）。
+单测 `test_real_frames_speed_and_recovery_policy` 已从 `== 0.30` 改回 `== 0.20`；
+`test_cap_covers_nav_cruise_speed` 保留（它约束"闸门上限 ≥ 巡航速度"，与具体值无关）。
+
+**保留的优化（不是 0.30 带来的，退速度不影响它们）**
+| 项 | 为什么留 |
+| --- | --- |
+| 雷达看门狗「发布者从 ROS 图里消失」判据 | 修的是 DDS 卡死，与速度无关（11-29 现场 `preflight failed: scan`） |
+| 只保留系统级 `fwr-lidar-watchdog`（删掉用户级重复单元） | 用户级那个以 manbaout 身份杀不动 root 雷达 |
+| `global_costmap` 只近场标障碍（1.2 m/1.5 m） | 位姿漂移时幽灵墙长度随距离线性放大，这是根因侧改进；且保留绕行能力 |
+| `behavior_server.max_rotational_vel 0.5`、AMCL `max_beams 180` / `update_min_a 0.05` | 定位/恢复行为质量，与巡航速度无关 |
+| `tools/check_pose_fit.py`、`scripts/build.sh`、symlink 安装、`_repo_root` 向上搜索 | 工具链与诊断能力 |
+
+**判定方法（下次照做）**：把"因为 0.30 才需要改的"和"本来就该修/该优化的"分开——
+判据是「0.20 下这条改动还有没有价值」。有 → 留；只在 0.30 下才有意义 → 一起回退。

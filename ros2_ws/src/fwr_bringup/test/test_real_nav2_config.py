@@ -26,10 +26,12 @@ def test_real_frames_speed_and_recovery_policy():
     # 倒退只用于显式脱困动作；nav_reverse_ok 仍保留（作为那类动作的门槛），
     # 单测见 test_nav_reverse.py。
     assert shim['allow_reversing'] is False
-    # 2026-11-29（用户要求）：导航巡航 0.20 → 0.30 m/s。
-    # ⚠️ 两道闸必须一致，否则平滑器会把控制器截断（2026-11-02 的旧坑）。
-    assert shim['desired_linear_vel'] == 0.30
-    assert params('velocity_smoother')['max_velocity'][0] == 0.30
+    # 2026-11-29 17:2x（用户要求）：导航巡航回退 **0.30 → 0.20 m/s**。
+    # ⚠️ 两道闸必须一致，否则平滑器会把控制器截断（2026-11-02 的旧坑）；
+    # 另外 `auto_command_gate.MAX_LINEAR_MPM` 也必须 ≥ 这个值（丢弃式闸门，
+    # 见 test_auto_command_gate.py::test_cap_covers_nav_cruise_speed）。
+    assert shim['desired_linear_vel'] == 0.20
+    assert params('velocity_smoother')['max_velocity'][0] == 0.20
     # 固件单轮硬限 ±300 mm/s：巡航不许超过它，否则每帧都被包络缩放（弯道会掉速）。
     assert shim['desired_linear_vel'] <= 0.30
     # 航向对准交给 Rotation Shim；RPP 再开 rotate_to_heading 会和它形成极限环
