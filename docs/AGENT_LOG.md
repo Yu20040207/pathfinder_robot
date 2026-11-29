@@ -14940,3 +14940,21 @@ chain_watchdog 已正常拉起（.venv/bin/python，说明 _repo_root 已回到�
 `cp -a .../build_fwr_bringup ros2_ws/build/`，然后 `systemctl restart fwr-nav fwr-ble`。
 
 服务终态：`fwr-base / fwr-nav / fwr-ble / fwr-media` 全部 `active`。
+
+### 2026-11-29 16:14 · 核对导航模式速度上限（顺带修正文档里的 0.15）
+
+用户问「现在导航模式的最大速度是多少」。实机 `ros2 param get` 核对（导航栈当时在跑）：
+
+| 项 | 实测值 | 出处 |
+| --- | --- | --- |
+| 巡航直线 | **0.20 m/s** | `FollowPath.desired_linear_vel = 0.2` + `velocity_smoother.max_velocity[0] = 0.2` |
+| 原地对准转速 | **0.55 rad/s** | `FollowPath.rotate_to_heading_angular_vel` |
+| 行驶中 ω 上限 | **≈0.63 rad/s** | 单轮包络 0.30 m/s（固件 ±300 mm/s）+ `track_m 0.317`：v=0.20 ⇒ ω ≤ (0.30−0.20)/0.1585 |
+| 倒车 | **≤ 0.12 m/s** | `base_bridge.max_reverse_mps`（且车尾守卫无近障） |
+| 额外缩放 | 无 | `base_bridge.wheel_speed_scale = 1.0` |
+
+- `AGENTS.md` 那张速度隔离表里导航一栏原来写 **0.15**（2026-11-02 的旧值），已改成 **0.20**，
+  并补了上面这些具体来源，免得下次又按 0.15 判断。
+- 顺带记录一个 CLI 坑：`ros2 param get` 一开始报 `xmlrpc Fault: !rclpy.ok()`
+  → `ros2 daemon stop` 后重新查询才正常；另外查询紧跟守护进程重建时会短暂
+  `Node not found`，隔几秒再查即可。

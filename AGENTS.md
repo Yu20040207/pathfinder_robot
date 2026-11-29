@@ -243,11 +243,22 @@
 | 手动 | **0.40 m/s** | **0.74 rad/s** | 页面 `MAX_LINEAR/MAX_ANGULAR` → 云端 `JC_MAX_LINEAR/ANGULAR` → 车端 `mqtt_bridge.max_linear_mps/max_angular_rps` → 底盘 `base_bridge.manual_max_speed_mps` |
 | 建图摇杆 | **0.30** | **0.60** | 页面 `MAP_MAX_LINEAR/MAP_MAX_ANGULAR`（**手动提速时不许跟着改**） |
 | 跟随 | **0.38** | **0.74** | `follow_core.DEFAULTS` 的 `vmax` / `max_wheel_mps` / `steer_wmax` / `wmax` / `lidar_wmax` |
-| 导航 | 0.15 | Nav2 自带 | `real_nav2.yaml`（**不要动**） |
+| 导航 | **0.20** | 原地 0.55；行驶中约 0.63（单轮包络） | `real_nav2.yaml`（**不要动**）；倒车 ≤ **0.12** |
 
 - 手动链是**四道闸**：页面 → 云端 `jc-api` env（drop-in `deploy/ecs/jc-api-speed.conf`）→ 车端 `mqtt_bridge` → 底盘 `manual_max_speed_mps`。
   **任何一个比其它小，摇杆推满就只到最小那个**（2026-11-26 现场：页面/桥/底盘都 0.40 了，云端还是 0.30 → 结果最快 0.3）。
 - 回归：`tests/test_manual_speed_chain.py`（页面 ≤ 云端 ≤ 桥 ≤ 底盘、建图摇杆保持 0.30/0.60 且三处发送都带上限）。
+- 🚗 **导航模式实际速度上限（2026-11-29 实机 `ros2 param get` 核对）**
+  - 直线 **0.20 m/s**：`FollowPath.desired_linear_vel = 0.2` 且
+    `velocity_smoother.max_velocity = [0.2, 0.0, 1.0]`（两道都是 0.20，谁小谁生效）。
+    转弯时 RPP 按曲率自动降速（弯越急越慢）。
+  - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
+    行驶中的 ω 受**单轮包络**约束：固件单轮 ±300 mm/s，
+    `scale_velocity_to_wheel_limit(max_wheel=0.30)` + `track_m 0.317` ⇒
+    v=0.20 时 ω ≤ **≈0.63 rad/s**（按比例缩放 v/ω，保持转弯半径不变）。
+  - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
+  - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
+    的停车多边形（只停不减速）。
 
 ### 🔗 控制链路：WiFi / 4G / 蓝牙（2026-11-29 用户要求）
 
