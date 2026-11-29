@@ -184,6 +184,22 @@ def test_ble_check_mark_requires_live_link():
     assert "text = '蓝牙 ✓'" in html
 
 
+def test_ble_works_when_cloud_is_down():
+    """2026-11-29 用户问：平板没网了还能用蓝牙手动控制吗？
+
+    车端没问题（`_on_mqtt_disconnect` 只清 `_cmd`，**不关** motion/manual 门；
+    手动授权走 BLE 也是同一个 `_handle_nav`）。挡住的是**页面自己**：
+    `offlineTick()` 会在断网约 45 s 后弹 `#shutdownView` 全屏「设备离线」，
+    把摇杆盖住。所以：
+      ① 蓝牙活着时不平铺离线页；
+      ② 断网时 `robotState.manual` 是旧值，不能拿它当"已授权"直接 return。
+    """
+    html = page()
+    assert 'if (ctrlLink === \'ble\' && bleAlive()) {\n    robotOfflineSince = 0;' in html
+    assert 'const stateFresh = lastStateAt && (Date.now() - lastStateAt) < 5000;' in html
+    assert 'if (stateFresh && robotState.manual) return true;' in html
+
+
 def test_ble_auto_reconnects_after_drop():
     """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
     页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""

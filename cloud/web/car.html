@@ -956,6 +956,14 @@ let offlineOverlaySuppressed = false;
 
 function offlineTick() {
   if (offlineOverlaySuppressed) return;
+  /* 2026-11-29 用户要求：平板断网时仍要能用蓝牙做手动控制。
+     蓝牙链路真活着（有车端心跳）就说明车好着呢，只是**云端**断了，
+     这时绝不能弹「设备离线」全屏——那会把摇杆整个盖住，蓝牙也就白连了。 */
+  if (ctrlLink === 'ble' && bleAlive()) {
+    robotOfflineSince = 0;
+    if ($('shutdownView')) $('shutdownView').classList.add('hidden');
+    return;
+  }
   if (!robotOfflineSince || shutdownPending || rebootPending) return;
   // 登录/刷新后的宽限期：车端刚开机时导航栈要 60~90 秒才起来
   // （base_bridge 在导航栈里），这期间没有任何 state 是**正常**的，
@@ -2006,7 +2014,10 @@ window.addEventListener('mouseup', dragEnd);
    授权到位（车端 robotState.manual=true）后摇杆指令立刻生效，不用再点。 */
 let autoArmAt = 0;
 function ensureManualArm() {
-  if (robotState.manual) return true;          // 已授权，什么都不做
+  // ⚠️ robotState 来自云端；断网时它是旧值，不能拿它判断"已授权"，
+  // 否则蓝牙手动会一直发速度但门没开（车不动，页面也不报错）。
+  const stateFresh = lastStateAt && (Date.now() - lastStateAt) < 5000;
+  if (stateFresh && robotState.manual) return true;   // 已授权，什么都不做
   const now = Date.now();
   if (now - autoArmAt < 2000) return false;    // 拖杆期间节流重试
   autoArmAt = now;

@@ -14819,3 +14819,35 @@ BlueZ 收到的配对确认**没人处理** → 超时。
 - 兜底：每秒巡检，选着蓝牙但心跳停了 → `蓝牙心跳中断 → 正在重连` + `bleScheduleReconnect()`
   （这种死链路**不会**触发 `gattserverdisconnected`，原来只能干等）。
 - 部署：242166 B，md5 `30f64051…`，80/443 一致。回归 45 例。
+
+### 2026-11-29 15:24 · 平板断网后能不能用蓝牙手动控制？
+
+**结论：能（这一版起）**，但改之前**不能**——不是车端问题，是页面会自己把界面盖住。
+
+**车端已核查（无需改动）**
+- `mqtt_bridge._on_mqtt_disconnect()` 只做 `_connected=False` + `self._cmd=None`（deadman 归零），
+  **不关** `motion_enabled` / `manual_enabled` → 云端断了运动门不会被关。
+- 手动授权：`_on_ble_in` → `_handle_nav`，`action=='manual'` → `_set_gate(True, True, True)`，
+  和 MQTT 完全同一条路。
+- 摇杆：BLE 写入 → `/ble/in` → `parse_command` 钳位 + ttl 800 ms + 双门控，安全链不变。
+
+**页面两处修复**
+1. `offlineTick()`：`ctrlLink==='ble' && bleAlive()` 时直接 return（并清 `robotOfflineSince`、
+   顺手隐藏 `#shutdownView`）。否则断网约 **45 s**（30 s 宽限 + 15 s 防抖）会弹全屏「设备离线」，
+   z-index 45 把摇杆整个盖住 → 蓝牙白连。
+2. `ensureManualArm()`：`robotState` 来自云端，断网时是旧值。加
+   `stateFresh = lastStateAt && (Date.now()-lastStateAt) < 5000`，
+   **不新鲜就照样发授权**（幂等），否则会出现"能发速度但门没开、车不动且不报错"。
+
+**断网后能用 / 不能用（务必按这张表理解能力边界）**
+
+| 能用（走蓝牙，不经网络） | 不能用（数据/动作在云端） |
+| --- | --- |
+| 摇杆手动控制、急停（`ttl_ms:0`）、手动授权 | 摄像头画面（同源中继 / 局域网都需要网络） |
+| 蓝牙链路状态（✓ 靠车端 TX 心跳） | 电量、温度、位置、模式、地图、导航/建图/跟随 |
+
+- ⚠️ **断网时别刷新页面**：SW（`jc-car-v4`）是网络优先、缓存兜底，但缓存里的 `car.html`
+  是 install 时那份（sw.js 没变就不会更新）→ 刷新可能拿到旧版。页面开着就一直能用。
+- 安全兜底：指令 `ttl 800 ms` + 车端 `_slew` 软停，页面被杀/断链 0.8 s 内停。
+
+- 部署：242878 B，md5 `b1f70cf6…`，80/443 一致。回归 46 例（`test_ble_works_when_cloud_is_down`）。
