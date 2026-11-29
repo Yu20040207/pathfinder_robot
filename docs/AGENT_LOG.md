@@ -14994,3 +14994,39 @@ max_accel = [0.35, 0.0, 4.0]
 ```
 ⚠️ 车没动过，运动门全程关闭。**0.30 下的真机手感（转弯是否甩、过门是否贴框）未验证**，
 需要现场跑一趟才算数。
+
+### 2026-11-29 16:24 · 手机「导航被拒绝：preflight failed: scan」——前雷达 DDS 发现卡死
+
+**现象**：点「开始导航」页面报 `导航被拒绝：preflight failed: scan`；
+车端 `mqtt_bridge` 日志 16:19:44/16:19:49/16:19:57/16:20:01 连续 4 条
+`目标结果 accepted=False reason=preflight failed: scan`。
+
+**根因（新故障形态，值得记住）**：前雷达 `sllidar_node` 进程还活着、串口 `/dev/ttyUSB1` 也拿着，
+`/scan` 对**老订阅者**（`base_bridge`、`scan_mapping_filter`、`lidar_watchdog`）照旧 10.7 Hz 正常，
+**但对新起的进程完全不可见**：
+```
+ros2 topic info /scan  → Publisher count: 0   （13 个订阅者都在）
+ros2 node list         → 只有 /sllidar_node_rear，没有 /sllidar_node
+ros2 topic hz /scan    → 无输出
+/scan_mapping 10.7 Hz、/scan_rear 10.7 Hz    ← 数据其实在流
+```
+于是 16:17 随导航栈重启的 `frontier_explorer`（新 participant）根本匹配不上发布者 →
+`_scan_at` 永远 None → `preflight failed: scan`。
+`fwr-lidar-watchdog` **一句日志都没有**，因为它的判据是"收不到帧"，可它一直在收。
+
+**处置（已授权）**：`kill -9 19952`（只重启前雷达节点，launch `respawn` 自动重拉）→ 新 `pid 31813`。
+校验：
+```
+30 s 后（等僵尸 participant 过期）：Publisher count: 1、node list 1 个 /sllidar_node
+ros2 topic hz /scan  → 10.74 Hz
+/scan_merged        → 10.01 Hz
+最近 3 分钟 preflight failed 计数 = 0
+```
+⚠️ 刚 SIGKILL 后 `Publisher count: 2`、`/sllidar_node` 出现两次是**旧 participant 还没过期**
+（DDS 租约），等 ~20~30 s 自动收敛成 1；不要当成"重复 publisher"再杀一次。
+
+**加固（已改，待部署）**：`tools/lidar_watchdog.py` 新增
+`publisher_missing_due()` + `_check` 里的 `count_publishers()` 判据：
+话题在图里的发布者数量为 0 持续 **5 s**（宽限，避开正常 respawn 窗口）且不在冷却期 → 重启该节点。
+覆盖的正是"老订阅者照旧收帧、新进程看不见发布者"这类静默卡死。
+单测：`tests/test_lidar_watchdog_remaps.py::test_publisher_missing_due_waits_for_grace_then_fires`。

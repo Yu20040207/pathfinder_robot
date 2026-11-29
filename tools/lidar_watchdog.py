@@ -106,6 +106,27 @@ def _matching_pids(node_name: str) -> list[int]:
     return pids
 
 
+def publisher_missing_due(zero_since: float, now: float, last_restart: float,
+                          grace_s: float, cooldown_s: float) -> bool:
+    """ROS 图里看不到该话题的发布者，是否该重启节点（纯函数，便于单测）。
+
+    2026-11-29 现场：前雷达进程活着、`/scan` 对**老订阅者**照旧 10.7 Hz 正常，
+    但对**新起的进程**（例如重启后的 `frontier_explorer`）完全不可见
+    （`ros2 topic info /scan` → `Publisher count: 0`，`ros2 node list` 里也没有该节点）。
+    结果是手机点导航被拒 `preflight failed: scan`，而看门狗一句日志都没有——
+    因为它的判据是"收不到帧"，可它一直在收。
+
+    * `zero_since == 0`（刚清零）→ 不判；
+    * 消失时长不到 `grace_s`（默认 5 s，避开正常重启窗口）→ 不判；
+    * 冷却期内 → 不判。
+    """
+    if zero_since <= 0.0:
+        return False
+    if now - zero_since < grace_s:
+        return False
+    return now - last_restart >= cooldown_s
+
+
 class LidarState:
     def __init__(self, name: str, topic: str, node: str, port: str, frame: str,
                  remaps) -> None:
@@ -118,6 +139,9 @@ class LidarState:
         self.last_msg = 0.0
         self.last_restart = 0.0
         self.seen = False
+        # 2026-11-29：DDS 发现卡死时"进程活着、老订阅者照旧收到、新进程看不见发布者"，
+        # `_check` 的静默判据完全失效（老订阅者一直在收）。用图里的发布者数量兜住这类。
+        self.zero_pub_since = 0.0
 
 
 class Watchdog(Node):
@@ -187,6 +211,28 @@ class Watchdog(Node):
         if self._clear_period > 0 and now - self._clear_at > self._clear_period:
             self._clear_costmaps('周期清空')
         for state in self._states:
+            # 先看"图里还看不看得见发布者"（2026-11-29 前雷达静默卡死事故）
+            if self.count_publishers(state.topic) > 0:
+                state.zero_pub_since = 0.0
+            else:
+                if state.zero_pub_since <= 0.0:
+                    state.zero_pub_since = now
+                if publisher_missing_due(state.zero_pub_since, now,
+                                         state.last_restart, 5.0, self._cooldown):
+                    if self._dry:
+                        self.get_logger().warn(
+                            f'{state.topic} 的发布者已从 ROS 图里消失'
+                            f'（{now - state.zero_pub_since:.1f}s，dry-run 不重启）')
+                        state.zero_pub_since = now
+                    else:
+                        self.get_logger().error(
+                            f'{state.topic} 的发布者已从 ROS 图里消失'
+                            f'（{now - state.zero_pub_since:.1f}s）→ 重启 {state.node}')
+                        state.last_restart = now
+                        state.zero_pub_since = now
+                        state.last_msg = now
+                        self._restart(state, '发布者从图里消失')
+                        continue
             if state.last_msg == 0.0:
                 # 从未收到：留 20 s 启动时间（双雷达 + launch 排队）
                 if now - self._created < 20.0:

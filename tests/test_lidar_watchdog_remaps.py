@@ -94,3 +94,19 @@ def test_none_and_garbage_are_safe():
     assert module._remap_args(None) == []
     assert module._remap_args(()) == []
     assert module._remap_args(('single',)) == []
+
+
+# ------------------------------------------------- 2026-11-29 图里发布者消失
+def test_publisher_missing_due_waits_for_grace_then_fires():
+    """前雷达“进程活着、老订阅者照旧收帧、新进程看不见发布者”的卡死。
+
+    现场（2026-11-29 16:19）：`/scan` 对老订阅者仍是 10.7 Hz，
+    但 `ros2 topic info /scan` → `Publisher count: 0`、`ros2 node list` 无该节点 →
+    重启后的 `frontier_explorer` 收不到扫描 → 手机点导航被拒 `preflight failed: scan`。
+    静默判据完全失效（看门狗一直在收帧），只能用图里的发布者数量兜住。
+    """
+    due = _load().publisher_missing_due
+    assert not due(100.0, 103.0, -60.0, 5.0, 15.0)      # 5 s 宽限内不动手
+    assert due(100.0, 105.5, -60.0, 5.0, 15.0)          # 宽限过了 → 重启
+    assert not due(100.0, 130.0, 120.0, 5.0, 15.0)      # 冷却期内不与 respawn 打架
+    assert not due(0.0, 130.0, -60.0, 5.0, 15.0)        # 没记录过消失 → 不判
