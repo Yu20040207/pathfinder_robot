@@ -16,7 +16,10 @@
 #   scripts/build.sh                                  # 全量
 #   scripts/build.sh --packages-select fwr_bringup    # 只编一个
 #   scripts/build.sh --packages-up-to fwr_bringup     # 编依赖链
-set -euo pipefail
+# ⚠️ 不能用 `set -u`：`/opt/ros/humble/setup.bash` 里有未定义变量
+#   （`AMENT_TRACE_SETUP_FILES` 等），一开 nounset 就在这里炸
+#   （2026-11-29 首次跑本脚本就踩到，构建根本没开始、却像"构建失败"）。
+set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ ! -d "$ROOT/ros2_ws/src" ]]; then
@@ -34,7 +37,9 @@ for d in build install log; do
 done
 
 # shellcheck disable=SC1091
+set +u
 source /opt/ros/humble/setup.bash
+set -u
 
 echo "== 构建目录: $PWD（必须带 --symlink-install）=="
 exec colcon build --symlink-install "$@"

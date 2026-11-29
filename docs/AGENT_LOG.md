@@ -14911,3 +14911,32 @@ chain_watchdog 已正常拉起（.venv/bin/python，说明 _repo_root 已回到�
 - `cd ros2_ws && colcon list` 仍 **15** 个包；`ros2_ws/install` 完好（40M）。
 
 **没做（用户没选，随时可做）**：把 `fwr_bringup` 重建成符号链接安装（B，中低风险、可备份回滚）。
+
+### 2026-11-29 16:00 · B 执行完毕：`fwr_bringup` 切成符号链接安装（蓝牙已由用户实测通过）
+
+用户确认「蓝牙已经测试通过，你可以执行 B」→ 动手把 `fwr_bringup` 从拷贝安装改成符号链接安装。
+
+**步骤与结果**
+1. 备份（车上 `/tmp/fwr_bringup_bak_20261129-155914/`，16 MB）：`install/fwr_bringup` + `build/fwr_bringup`。
+2. 首次跑 `scripts/build.sh` **失败**：脚本里 `set -u` + `/opt/ros/humble/setup.bash` 的未定义变量
+   （`AMENT_TRACE_SETUP_FILES: 未绑定的变量`）→ 构建根本没开始。
+   修法：`set -eo pipefail`，source 前后 `set +u` / `set -u`。
+3. 重跑：`Finished <<< fwr_bringup [1.06s]`。
+4. 验证布局：
+   - `install/.../share/fwr_bringup/launch/real_navigation.launch.py` → **软链到 `src/...`**；
+   - python 走 `fwr-bringup.egg-link` → `build/fwr_bringup/fwr_bringup`（**该目录是 src 的软链**）；
+   - `python3 -c "import fwr_bringup.ble_ctrl_bridge as m; print(m.__file__)"` → build 路径，
+     而 build 路径 `readlink -f` 回到 src，`md5` 与 src 一致（`29ba2a84…`）。
+5. 重启 `fwr-ble`：`配对代理（NoInputNoOutput）注册成功` + `GATT/LE 广播 注册成功`，`NRestarts=0`。
+6. 重启 `fwr-nav`：`tf_gate_activate: TF 稳定 2.1 s → 激活 collision_monitor_forward`、
+   `激活完成 active（2.7 s）`，`/cmd_vel_auto_forward_filtered` **20.57 / 19.99 Hz**。
+7. 清理：把我之前手工备份的 5 个 `*.bak.*`（在 `install/.../site-packages` 与 `launch/`）
+   挪到 `/tmp/fwr_install_cruft_20261129-155914/`，避免误导后来人。
+
+**效果**：以后改 `src/fwr_bringup` 的 launch / config / python **立即生效，不用再手工拷 install**
+（今天两次坑的直接诱因消失）。只有 `setup.py` 的 `entry_points` / `data_files` 变更才需要再 `scripts/build.sh`。
+
+**回滚**：`cp -a /tmp/fwr_bringup_bak_20261129-155914/install_fwr_bringup ros2_ws/install/` +
+`cp -a .../build_fwr_bringup ros2_ws/build/`，然后 `systemctl restart fwr-nav fwr-ble`。
+
+服务终态：`fwr-base / fwr-nav / fwr-ble / fwr-media` 全部 `active`。

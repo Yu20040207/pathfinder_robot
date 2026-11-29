@@ -357,9 +357,17 @@
   - `_repo_root()` 已改成**向上搜索**（源码布局/拷贝安装都能活，
     回归 `tests/test_launch_repo_root.py`），但**仍推荐 symlink-install**：
     否则改 launch/config/python 还得手工拷到 install（拷贝安装下 `ros2 run` 读的是 install 副本）。
-  - 这台车 `ros2_ws/install` 目前是**拷贝安装**（`fwr_bringup` 的 launch/python 是真实文件）。
-    哪天想彻底切成符号链接安装：备份 `install/fwr_bringup` + `build/fwr_bringup` 后
-    `scripts/build.sh --packages-select fwr_bringup`，失败用备份回滚（未做，属可选项）。
+  - ✅ **2026-11-29 16:00 已把 `fwr_bringup` 切成符号链接安装**（其余包仍是拷贝，互不影响）：
+    `install/fwr_bringup/share/fwr_bringup/launch/*` 直接指向 `src/...`；
+    python 模块经 `fwr-bringup.egg-link` → `build/fwr_bringup/fwr_bringup`
+    （该目录本身是 `src/fwr_bringup/fwr_bringup` 的软链）→ **改 src 立即生效，不必再手工拷 install**。
+    ⚠️ 只有 `setup.py` 的 `entry_points` / `data_files` 变更才需要再跑一次 `scripts/build.sh`
+    （新增 `.py` 文件、改 launch/config 都不用）。
+    ⚠️ 备份在车上 `/tmp/fwr_bringup_bak_<ts>/{install_fwr_bringup,build_fwr_bringup}`（16 MB），
+    出问题 `cp -a` 回去即可。
+    ⚠️ 构建脚本自身踩过 `set -u`：`/opt/ros/humble/setup.bash` 有未定义变量
+    （`AMENT_TRACE_SETUP_FILES`），开 nounset 会在 source 那行直接退出、看起来像"构建失败"。
+    脚本现在 `set -eo pipefail` + source 前后 `set +u`/`set -u`，别再改回去。
 - ⚠️ systemd 单元必须带 `Environment=HOME=/home/manbaout`（+ `ROS_LOG_DIR`/`FASTRTPS_...`），
   缺 HOME 会让节点报 `failed to configure logging: Failed to get logging directory` 后 abort
   （2026-11-24 fwr-base 起来就崩，就是这个）。
@@ -683,7 +691,8 @@
   `person_detector` / `person_follower` 已改；新节点照此办理。
 - ⚠️ **部署要同时落到 `ros2_ws/build/fwr_bringup/fwr_bringup/`**：实机 `ros2 run` 解析到的是
   **build 副本**（`python -c "import fwr_bringup.person_detector as m; print(m.__file__)"` 实测），
-  只改 `src/` 不生效。2026-11-22 就因为只改了 `src/` 又把 import 行改漏（字符串 replace 没匹配上、没 assert），
+  只改 `src/` 不生效。**（2026-11-29 16:00 起该目录已是 `src/fwr_bringup/fwr_bringup` 的软链，
+  符号链接安装后自动同步；本条保留用于解释历史事故。）**2026-11-22 就因为只改了 `src/` 又把 import 行改漏（字符串 replace 没匹配上、没 assert），
   一框选目标就 `NameError` → 检测线程死掉 → 手机端显示"人体识别没在跑"。
   改完必须真发一次 `/robot/vision/select` 再抓 `GET :8081/boxes`，并
   `journalctl -u fwr-vision | grep -c Traceback` 确认没有新异常；`tests/test_person_detector.py`
