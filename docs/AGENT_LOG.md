@@ -15030,3 +15030,32 @@ ros2 topic hz /scan  → 10.74 Hz
 话题在图里的发布者数量为 0 持续 **5 s**（宽限，避开正常 respawn 窗口）且不在冷却期 → 重启该节点。
 覆盖的正是"老订阅者照旧收帧、新进程看不见发布者"这类静默卡死。
 单测：`tests/test_lidar_watchdog_remaps.py::test_publisher_missing_due_waits_for_grace_then_fires`。
+
+### 2026-11-29 16:28 · 看门狗加固上车 + 清掉重复的用户级看门狗
+
+**部署（已授权）**
+- `tools/lidar_watchdog.py`（md5 `244a1856…`）→ 车上同路径，`systemctl restart fwr-lidar-watchdog`。
+- 校验：`fwr-lidar-watchdog active`、`NRestarts=0`；跑的是仓库版
+  （`/home/manbaout/.../.venv/bin/python tools/lidar_watchdog.py --stale 2.5 --cooldown 15 --no-spawn`）；
+  70 s 内 **0 次误杀、0 Traceback**；两个话题 `Publisher count: 1`
+  （新判据的输入健康，不会误触发）。
+
+**顺带发现：车上跑着两个 `fwr-lidar-watchdog`**
+| 实例 | 来源 | 参数 | 能否杀雷达 |
+| --- | --- | --- | --- |
+| **系统级**（正牌） | `/etc/systemd/system/`，`fwr-base` 同源 | `--stale 2.5 --cooldown 15 --no-spawn`（root） | 能 |
+| **用户级**（残留） | `~/.config/systemd/user/`，enabled，`Restart=always` | 无参数（spawn 开着） | **不能**，日志里 `kill: (31791): 不允许的操作` |
+
+用户级那个是旧代码、14:25 起就在跑，只会重复清代价地图 + 日志误导。
+**处置（已授权）**：`systemctl --user disable --now fwr-lidar-watchdog`，
+单元文件移到 `~/fwr_unit_backup/fwr-lidar-watchdog.service.disabled`（备份在
+`~/fwr_unit_backup/fwr-lidar-watchdog.service.bak.<ts>`，恢复就是移回去 + `daemon-reload` + `enable --now`）。
+现在只剩系统级 root 一个。
+
+**收工状态（16:29）**
+```
+fwr-base/fwr-nav/fwr-ble/fwr-media/fwr-lidar-watchdog  全 active
+/scan 10.78 Hz，Publisher count 1
+/cmd_vel_auto_forward_filtered 19.6 Hz（安全链）
+```
+手机端「开始导航」待用户再点一次确认（preflight 的 scan 项已恢复）。

@@ -515,6 +515,19 @@
     （实测漏了这两个：前者卡 `unconfigured` → `/cmd_vel_nav` 过不去、**车不动**；
     后者卡 `unconfigured` → **收不了导航目标**。补完后现场日志可见
     `补 configure：成功`，7 个节点全 `active`）。
+  - ⚠️ **雷达看门狗另有一条判据：`/scan` 的发布者从 ROS 图里消失（2026-11-29）**
+    - 现象：前雷达进程活着、老订阅者（base_bridge/滤波/看门狗）照旧 10.7 Hz，
+      但新起进程（如重启后的 `frontier_explorer`）完全看不见发布者
+      （`Publisher count: 0`、`node list` 里没有该节点）→ 手机报
+      `导航被拒绝：preflight failed: scan`，而"收不到帧"判据一句日志都没有。
+    - 现在 `_check` 里用 `count_publishers()`：**0 个发布者持续 5 s、且不在冷却期 → 重启该节点**
+      （`publisher_missing_due()` 纯函数 + 单测）。修这种卡死只需
+      `sudo kill -9 <前雷达 pid>`，launch 会自动重拉；SIGKILL 后短暂
+      `Publisher count: 2` 是旧 participant 没过期，等 20~30 s 自行收敛，**别当重复 publisher 再杀**。
+  - ⚠️ **只许有一个 `fwr-lidar-watchdog`：系统级（root）那个**。2026-11-29 发现
+    `~/.config/systemd/user/fwr-lidar-watchdog.service` 也在 enabled 跑旧代码（无参数、spawn 开着），
+    而它以 `manbaout` 身份**杀不动 root 雷达**（日志 `kill: ... 不允许的操作`），只会重复清代价地图。
+    已 `disable --now` 并移到 `~/fwr_unit_backup/`。
   - ⚠️ **`READY_NODES` 绝不能并进 `MONITORS`**：后者走 `_fix()` 会**杀进程**，
     而且 `MONITORS` 是"安全链"语义；就绪补齐只改生命周期状态、不杀进程、不发速度。
   - 实测（11-25 08:47 重启后）：6 个节点全 `active`、安全链 20.6 Hz、
