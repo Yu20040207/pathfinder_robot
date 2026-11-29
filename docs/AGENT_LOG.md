@@ -14718,3 +14718,23 @@ ECS `/opt/jc/web/car.html` 233370 B，md5 `888b2efa…`；
   并**禁止**再出现 `bleOpt.disabled = true`（有断言）。
 - 已部署：`/opt/jc/web/car.html` 234712 B、md5 `fce709c3…`；
   80 与 443 从外网取回 md5 一致（备份 `car.html.bak.20261129-145446`）。
+
+### 2026-11-29 15:00 · 实机：蓝牙连上了，但 32 秒后自己断
+
+**车端证据（只读）**
+- `fwr-ble`：`NRestarts=0`、自 14:41:52 active，无崩溃。
+- 15:00:15 `蓝牙客户端开始订阅（共 1）`；15:00:48 `蓝牙客户端断开（剩 0）` → 只维持 **32 s**。
+- bluetoothd：手机 MAC `40:DF:75:74:73:A7` 连上（无 gatt cache，警告无害）。
+- 内核同一秒：`Bluetooth: hci0: Opcode 0x2039 failed: -38`
+  （0x2039 = `LE Set Extended Advertising Enable`，BlueZ 断连收尾时清理广播实例，
+  该实例已不存在 → 无害；**不能当断线原因**）。
+
+**页面改动（未部署 → 已部署见下）**
+- 抽出 `bleGattUp()`：首次连接与断线重连共用"取 service/characteristic/订阅 TX"。
+- `gattserverdisconnected` 不再直接回落：`bleScheduleReconnect()`（600 ms 起，最多 6 次 ≈15 s），
+  卡片显示 `蓝牙⟳`（原来直接 `蓝牙✗` + 回落云控制）。
+- `bleReset()` 清 `bleRetryTimer`；主动切走链路不会留下重连。
+- 回归：`tests/test_ctrl_link.py::test_ble_auto_reconnects_after_drop`（40 例通过）。
+
+**仍未定因**：32 s 断开是手机侧（切后台/系统省电/Chrome 回收）还是 2.4 GHz 共存，
+需要在车端跑 `btmon` 看 HCI Disconnect Complete 的 reason code 才能判定。

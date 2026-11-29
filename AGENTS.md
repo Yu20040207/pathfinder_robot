@@ -286,6 +286,18 @@
     页面必须按 `isSecureContext` / `navigator.bluetooth` / iOS 三种原因分别提示
     （`BLE_WHY` + `BLE_HELP`），别再说"此手机不支持蓝牙"。
   - ⚠️ **iOS Safari 没有 Web Bluetooth** → 蓝牙选项置灰并提示；只有 Android Chrome 能用。
+  - ⚠️ **浏览器必须是 Chrome 本体**：夸克/UC/微信/WebView 的 UA 里也带 `Chrome/NNN`，
+    2026-11-29 就是被夸克的 `Chrome/144` 骗成"支持"，实际 `requestDevice` 立刻失败。
+    页面现在用 `BLE_VENDORS` 厂商表 + `bleBrowserName()` 显示真实外壳名，
+    不达标时给「用 Chrome 打开本页」（`intent://…#Intent;scheme=https;package=com.android.chrome;end`）。
+    `NotFoundError` **不许再静默**（以前直接 return，用户看到的就是"点了没反应"）。
+  - ⚠️ **BLE 链路会自己断（实测只撑 32 s，2026-11-29 15:00:15→15:00:48）**：
+    车端 `journalctl -u fwr-ble` 有 `蓝牙客户端开始订阅（共 1）` → 32 s 后 `蓝牙客户端断开（剩 0）`，
+    同时内核报 `Bluetooth: hci0: Opcode 0x2039 failed: -38`（0x2039 = LE Set Ext Adv Enable，
+    是 BlueZ 收尾时的无害报错）。页面现在**自动重连**：`bleGattUp()` 共用句柄获取，
+    `bleScheduleReconnect()` 600 ms 起、最多 6 次（≈15 s），卡片显示 `蓝牙⟳`，
+    重连期间控制继续走云（不会失控：BLE 指令 ttl 800 ms + 车端 `_slew` 会停）。
+    主动断开/切走链路 `bleReset()` 必须 `clearTimeout(bleRetryTimer)`。
   - 蓝牙必须由**用户手势**发起（点选项），刷新后**不恢复**蓝牙选择（回落 WiFi），
     否则会出现"界面说蓝牙、其实没连"的假状态。
   - 车端 `ble_ctrl_bridge` 只做搬运：写入的 JSON 丢到 `/ble/in`，

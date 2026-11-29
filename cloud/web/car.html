@@ -4043,7 +4043,7 @@ function renderLinkCard() {
   const el = $('linkState');
   if (!el) return;
   let text = linkLabel(ctrlLink);
-  if (ctrlLink === 'ble' && !bleRxChar) text = '蓝牙✗';
+  if (ctrlLink === 'ble' && !bleRxChar) text = bleRetryTimer || bleRetryLeft > 0 ? '蓝牙⟳' : '蓝牙✗';
   else if (ctrlLink !== 'ble' && linkActual && linkActual !== ctrlLink) {
     text = linkLabel(ctrlLink) + '·' + linkLabel(linkActual);
   }
@@ -4151,22 +4151,14 @@ async function bleConnect() {
   bleDev.addEventListener('gattserverdisconnected', () => {
     bleRxChar = null; bleTxChar = null;
     if (ctrlLink === 'ble') {
-      $('dbg').textContent = '蓝牙已断开 → 已回落到 WiFi/云控制';
-      showToast('蓝牙断开，已回落云控制', false);
+      $('dbg').textContent = '蓝牙断开 → 正在自动重连（期间用云控制）';
+      showToast('蓝牙断开，正在自动重连…', false);
+      bleScheduleReconnect();          // 别一断就放弃
     }
     renderLinkCard();
   });
   try {
-    const server = await bleDev.gatt.connect();
-    const svc = await server.getPrimaryService(BLE_SERVICE);
-    bleRxChar = await svc.getCharacteristic(BLE_RX);
-    try {
-      bleTxChar = await svc.getCharacteristic(BLE_TX);
-      await bleTxChar.startNotifications();
-      bleTxChar.addEventListener('characteristicvaluechanged', (ev) => {
-        bleSrvReady = true;             // 车端在推状态 = GATT 服务活着
-      });
-    } catch (e) { bleTxChar = null; }   // TX 是可选通道
+    await bleGattUp();
     $('dbg').textContent = '蓝牙已连接，摇杆走蓝牙（状态仍走网络）';
     showToast('蓝牙已连接', true);
     renderLinkCard();
@@ -4178,7 +4170,56 @@ async function bleConnect() {
   }
 }
 
+/* 建立 GATT 并取句柄（首次连接和断线重连共用） */
+async function bleGattUp() {
+  const server = await bleDev.gatt.connect();
+  const svc = await server.getPrimaryService(BLE_SERVICE);
+  bleRxChar = await svc.getCharacteristic(BLE_RX);
+  try {
+    bleTxChar = await svc.getCharacteristic(BLE_TX);
+    await bleTxChar.startNotifications();
+    bleTxChar.addEventListener('characteristicvaluechanged', (ev) => {
+      bleSrvReady = true;               // 车端在推状态 = GATT 服务活着
+    });
+  } catch (e) { bleTxChar = null; }     // TX 是可选通道
+}
+
+/* 2026-11-29：实测链路只撑了 32 s 就断（车端 15:00:15 连上、15:00:48 断开）。
+   原来一断就直接回落云控制，用户体感是"蓝牙自己没了"。
+   现在只要用户还选着蓝牙，就自动重连（1.5 s 起，最多 6 次 ≈ 15 s）。 */
+let bleRetryTimer = null, bleRetryLeft = 0;
+function bleScheduleReconnect() {
+  if (ctrlLink !== 'ble' || !bleDev) return;
+  if (bleRetryTimer) return;
+  bleRetryLeft = 6;
+  const tick = async () => {
+    bleRetryTimer = null;
+    if (ctrlLink !== 'ble' || !bleDev) return;
+    if (bleDev.gatt.connected && bleRxChar) { renderLinkCard(); return; }
+    try {
+      await bleGattUp();
+      $('dbg').textContent = '蓝牙已重连，摇杆走蓝牙';
+      showToast('蓝牙已重连', true);
+      renderLinkCard();
+      return;
+    } catch (e) {
+      bleRetryLeft -= 1;
+      if (bleRetryLeft <= 0) {
+        $('dbg').textContent = '蓝牙重连失败（6 次）→ 已回落云控制';
+        showToast('蓝牙重连失败，已回落云控制', false);
+        renderLinkCard();
+        return;
+      }
+      bleRetryTimer = setTimeout(tick, 1500);
+      renderLinkCard();
+    }
+  };
+  bleRetryTimer = setTimeout(tick, 600);
+}
+
 function bleReset() {
+  if (bleRetryTimer) { clearTimeout(bleRetryTimer); bleRetryTimer = null; }
+  bleRetryLeft = 0;
   try { if (bleDev && bleDev.gatt && bleDev.gatt.connected) bleDev.gatt.disconnect(); } catch (e) {}
   bleDev = null; bleRxChar = null; bleTxChar = null;
   renderLinkCard();

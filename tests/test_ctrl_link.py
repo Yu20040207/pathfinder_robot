@@ -124,6 +124,18 @@ def test_picker_has_three_options():
     assert 'id="linkPickerClose"' in picker
 
 
+def test_ble_auto_reconnects_after_drop():
+    """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
+    页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""
+    html = page()
+    assert 'function bleScheduleReconnect()' in html
+    assert 'bleGattUp' in html                      # 首次连接与重连共用同一段
+    assert "bleRetryLeft = 6" in html                # 最多 6 次
+    assert 'bleScheduleReconnect();' in html         # 断线事件里真的调用了
+    assert '蓝牙⟳' in html                            # 卡片上要能看到"重连中"
+    assert 'clearTimeout(bleRetryTimer)' in html     # 主动断开要能取消重连
+
+
 def test_ble_detects_shell_browsers_like_quark():
     """2026-11-29 现场：用户用**夸克**，UA 带 `Chrome/144` → 自检误报成 Chrome，
     而它的网页蓝牙实际不可用（requestDevice 立刻 NotFoundError 又被静默吞掉
