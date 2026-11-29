@@ -67,8 +67,10 @@ class BleBridge(Node):
         self._state_pub = self.create_publisher(String, '/ble/state', 10)
         self.adapter = str(self.get_parameter('adapter').value)
         self.adv_name = str(self.get_parameter('name').value)
-        self.clients = 0          # 已开始 notify 的客户端数（≈ 已连接手机数）
-        self.ready = False        # GATT 应用 + 广播都注册成功
+        # ⚠️ 不能叫 `clients`：rclpy 的 Node 已有只读属性 `clients`（服务客户端列表），
+        # 赋值会抛 `AttributeError: can't set attribute 'clients'`（2026-11-29 实机踩到）。
+        self.ble_clients = 0      # 已开始 notify 的客户端数（≈ 已连接手机数）
+        self.ble_ready = False    # GATT 应用 + 广播都注册成功
         self.last_write = 0.0
         self.create_timer(1.0, self._publish_state)
         self.get_logger().info('ble_ctrl_bridge 启动（等待 GATT 注册）')
@@ -86,8 +88,8 @@ class BleBridge(Node):
         return True
 
     def _publish_state(self) -> None:
-        body = {'ready': bool(self.ready), 'clients': int(self.clients),
-                'adv': bool(self.ready), 'name': self.adv_name,
+        body = {'ready': bool(self.ble_ready), 'clients': int(self.ble_clients),
+                'adv': bool(self.ble_ready), 'name': self.adv_name,
                 'ts': round(time.time(), 3)}
         self._state_pub.publish(String(data=json.dumps(body, separators=(',', ':'))))
 
@@ -183,8 +185,8 @@ def make_gatt(bridge: BleBridge):
         def StartNotify(self):
             if not self.notifying:
                 self.notifying = True
-                bridge.clients += 1
-                bridge.get_logger().info(f'蓝牙客户端开始订阅（共 {bridge.clients}）')
+                bridge.ble_clients += 1
+                bridge.get_logger().info(f'蓝牙客户端开始订阅（共 {bridge.ble_clients}）')
             self.emit_changed({'Notifying': dbus.Boolean(True)})
 
         @dbus_service.method(f'{BLUEZ}.GattCharacteristic1',
@@ -192,8 +194,8 @@ def make_gatt(bridge: BleBridge):
         def StopNotify(self):
             if self.notifying:
                 self.notifying = False
-                bridge.clients = max(0, bridge.clients - 1)
-                bridge.get_logger().info(f'蓝牙客户端断开（剩 {bridge.clients}）')
+                bridge.ble_clients = max(0, bridge.ble_clients - 1)
+                bridge.get_logger().info(f'蓝牙客户端断开（剩 {bridge.ble_clients}）')
             self.emit_changed({'Notifying': dbus.Boolean(False)})
 
         @dbus_service.signal(PROPS, signature='sa{sv}as')
@@ -277,7 +279,7 @@ def register(app, adv, bus, adapter: str, bridge: BleBridge) -> None:
     leadv.RegisterAdvertisement(adv.PATH, {},
                                 reply_handler=lambda: _ok('LE 广播'),
                                 error_handler=_err('LE 广播'))
-    bridge.ready = True
+    bridge.ble_ready = True
 
 
 def main() -> int:
@@ -294,9 +296,9 @@ def main() -> int:
         spin.start()
 
         def _push_state():
-            if bridge.ready:
+            if bridge.ble_ready:
                 try:
-                    state = {'mode': 'manual', 'clients': bridge.clients}
+                    state = {'mode': 'manual', 'clients': bridge.ble_clients}
                     tx.notify(json.dumps(state, separators=(',', ':')))
                 except Exception:            # noqa: BLE001
                     pass

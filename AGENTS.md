@@ -281,6 +281,9 @@
     且 `PartOf=fwr-base.service`（底盘栈没了就没有可控对象）。
   - 依赖用 Ubuntu 自带 `python3-dbus` / `python3-gi`，**不要 pip 装 `bless`**（venv 里没有 gi 绑定）。
 - 参数：`ble_ctrl_bridge` 只有 `adapter`（默认 `hci0`）和 `name`（广播名 `fwr-n305-ctl`）。
+- ⚠️ **节点属性不能叫 `clients` / `ready` 这类 rclpy 自带名字**：`Node.clients` 是只读属性
+  （服务客户端列表），赋值直接 `AttributeError: can't set attribute 'clients'`
+  （2026-11-29 首次上车就崩，systemd 狂重启）。BLE 节点里用的是 `ble_clients` / `ble_ready`。
 - 回归：`tests/test_ctrl_link.py`（37 例：路由解析/RNDIS 排除/链路归一/BLE 报文/UUID 一致/
   按钮位置/云端白名单/unit 权限）。
 

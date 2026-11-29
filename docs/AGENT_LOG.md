@@ -14621,3 +14621,34 @@ arecord -D hw:1,0     -c 1 -r 48000 → RMS=0     峰值=2                ❌ �
 - [ ] 蓝牙链路下的摇杆延迟/丢包（BLE 默认 30~50 ms 连接间隔，比 WiFi 云链路短）
 - [ ] iOS 上三个选项的显示（蓝牙应置灰）
 - [ ] `link_actual` 在 4G 接管时能正确显示 4G（4G 目前仍零回包，只能验证 WiFi 侧）
+
+### 部署（2026-11-29 14:40–14:44，用户逐项批准后执行）
+
+| 步骤 | 结果 |
+| --- | --- |
+| 页面 → ECS `/opt/jc/web/car.html` | ✅ 230776 B，md5 `a7d8ed91…`，80 端口 `/car/` → **200 / 230776 B**，md5 一致；页面里 `linkCard/linkPicker/控制链路` 命中 23 次 |
+| 云端 `app.py` → `/opt/jc/api/app.py` | ✅ 30680 B，md5 `2bd35822…`；`jc-api` 重启后 **active** |
+| 车端 3 个 py + setup.py → src | ✅ md5 与本地一致 |
+| `colcon build --packages-select fwr_bringup` | ✅ 1.09 s；build 副本 md5 与 src 一致；`install/.../lib/fwr_bringup/ble_ctrl_bridge` 已生成 |
+| `fwr-ble.service` → `/etc/systemd/system/` | ✅ `User=root`，`PartOf=fwr-base`；`enable --now` 自启 |
+| `fwr-mqtt-bridge` 重启 | ✅ active，日志 `MQTT 已连接` |
+
+**实机验证（只读/零速，未动车）**
+- `ble_ctrl_bridge` 日志：`GATT 应用 注册成功` + `LE 广播 注册成功`；
+  `busctl` 查 `LEAdvertisingManager1` → **`ActiveInstances = 1`**（广播真的挂上了）。
+- `/ble/state` 1 Hz：`{"ready":true,"clients":0,"adv":true,"name":"fwr-n305-ctl"}`。
+- `/ble/in` 两条报文都被 `mqtt_bridge` 正确处理（**发出的都是零速指令/偏好**，没动车）：
+  `{"linear":0,"angular":0,"ttl_ms":0}`、`{"type":"nav","action":"link","link":"4g"}` →
+  日志 `收到 nav 动作: link` / `控制链路偏好 → 4g（当前实际网络 wifi）`。
+- 云端订阅 `robot/car-001/state` 确认新字段：
+  `{'link_pref': '4g', 'link_actual': 'wifi', 'ble': {'ready': True, 'clients': 0}, 'mode': 'manual'}`。
+  之后已把偏好设回 `wifi`。
+- 根因踩坑：① 节点属性 `clients` 撞 rclpy `Node.clients` 只读属性 → 改名 `ble_clients`；
+  ② `ros2 topic list/info` 一开始查不到是 **ros2 daemon 陈旧**，加 `--no-daemon` 立刻正常
+  （和 11-21 的 "禁止高频 CLI 查询" 是两件事）。
+
+**仍未验证（需要真机手机）**
+- [ ] Android Chrome 能否发现 `fwr-n305-ctl`、能否连上、摇杆写入是否动（**必须用户本人在场授权**）
+- [ ] 蓝牙链路下的实际延迟/丢包
+- [ ] iPhone 上三个选项的显示（蓝牙应置灰 + 提示）
+- [ ] `link_actual` 在 4G 接管时显示 4G（4G 仍零回包，只能验 WiFi 侧）
