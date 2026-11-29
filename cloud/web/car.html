@@ -154,6 +154,10 @@
   /* 2026-11-29：控制链路的"为什么用不了蓝牙"是多行说明，必须保留换行 */
   #linkPickerNote { white-space: pre-line; line-height: 1.5; font-size: 12px;
                     color: #c9d1d9; }
+  /* 2026-11-29：蓝牙项不能再用 disabled —— 点了完全不响应，用户只会觉得"坏了"。
+     改成灰色 + 仍然可点，点了明确提示为什么用不了。 */
+  .mapItem.dis { opacity: .55; }
+  #linkDiag { font-size: 11px; color: #8b949e; text-align: center; }
   #mapPickerClose { padding: 12px 6px; border-radius: 10px; font-size: 14px;
                     border: 1px solid #238636; background: rgba(22,27,34,.92);
                     color: #3fb950; }
@@ -723,6 +727,7 @@
     <button class="mapItem" id="linkOptWifi" data-link="wifi">WiFi <small id="linkWifiNote"></small></button>
     <button class="mapItem" id="linkOpt4g" data-link="4g">4G <small id="link4gNote"></small></button>
     <button class="mapItem" id="linkOptBle" data-link="ble">蓝牙 <small id="linkBleNote"></small></button>
+    <div class="mapSrc" id="linkDiag"></div>
     <div class="mapSrc" id="linkPickerNote"></div>
     <button id="linkPickerClose">取消</button>
   </div>
@@ -3987,6 +3992,16 @@ const BLE_WHY = BLE_OK ? '' : (BLE_IOS ? 'ios'
   : (!window.isSecureContext ? 'insecure' : 'browser'));
 const BLE_ORIGIN = location.origin;
 const BLE_HTTP_ALT = 'https://8.163.69.109:8443/car/';
+const BLE_CHROME = (/Chrome\/(\d+)/.exec(BLE_UA) || [])[1] || '';
+const BLE_WEBVIEW = /; wv\)/.test(BLE_UA);
+/* 一行自检：让用户把这个报给我就能定位（别让"点了没反应"再发生一次） */
+function bleDiag() {
+  const env = window.isSecureContext ? 'HTTPS✔' : 'HTTP✘';
+  const api = navigator.bluetooth ? '蓝牙API✔' : '蓝牙API✘';
+  const br = BLE_IOS ? 'iOS浏览器'
+    : (BLE_CHROME ? 'Chrome ' + BLE_CHROME + (BLE_WEBVIEW ? '(WebView)' : '') : '非Chrome');
+  return env + ' · ' + api + ' · ' + br;
+}
 const BLE_HELP = {
   ios: 'iPad/iPhone 的浏览器不支持网页蓝牙（Safari 和 iOS 版 Chrome 都不行），只能用 WiFi 或 4G。',
   insecure: '当前页面是 HTTP，浏览器把网页蓝牙关掉了（这是浏览器的安全限制，不是平板问题）。',
@@ -4021,9 +4036,11 @@ function openLinkPicker() {
   $('link4gNote').textContent = linkActual === '4g' ? '（当前确实走 4G）' : '（4G 当前没在用）';
   const bleOpt = $('linkOptBle');
   const note = $('linkPickerNote');
+  $('linkDiag').textContent = bleDiag();
   if (!BLE_OK) {
-    bleOpt.disabled = true;
-    $('linkBleNote').textContent = '（本页用不了网页蓝牙）';
+    bleOpt.classList.add('dis');
+    bleOpt.setAttribute('aria-disabled', 'true');
+    $('linkBleNote').textContent = '（本页用不了，点我看原因）';
     // 诊断一行：让用户能看到"页面是 HTTP 还是 HTTPS、API 在不在"
     const diag = '页面 ' + (window.isSecureContext ? 'HTTPS/安全' : 'HTTP/非安全')
       + ' · 蓝牙API ' + (navigator.bluetooth ? '有' : '无');
@@ -4039,7 +4056,8 @@ function openLinkPicker() {
         + '那是 HTTPS，蓝牙 API 本来就在。';
     }
   } else {
-    bleOpt.disabled = false;
+    bleOpt.classList.remove('dis');
+    bleOpt.removeAttribute('aria-disabled');
     $('linkBleNote').textContent = bleRxChar ? '（已连接）' : '（点选后弹出蓝牙授权）';
     note.textContent = '';
   }
@@ -4054,6 +4072,11 @@ function closeLinkPicker() { $('linkPicker').classList.add('hidden'); }
 async function chooseCtrlLink(k) {
   const prev = ctrlLink;
   if (k === 'ble' && !bleRxChar) {
+    if (!BLE_OK) {                               // 点了必须有反应，并留在弹层里看原因
+      showToast(BLE_HELP[BLE_WHY] || '本页用不了网页蓝牙', false);
+      $('linkPickerNote').scrollIntoView({block: 'nearest'});
+      return;
+    }
     const ok = await bleConnect();
     if (!ok) { closeLinkPicker(); return; }      // 取消/失败：保持原链路
   }
@@ -4074,7 +4097,9 @@ async function bleConnect() {
       optionalServices: [BLE_SERVICE],
     });
   } catch (e) {
-    if (e && e.name !== 'NotFoundError') showToast('蓝牙选择失败：' + (e.message || e), false);
+    if (e && e.name !== 'NotFoundError') {
+      showToast('蓝牙选择失败（' + (e.name || 'Error') + '）：' + (e.message || e), false);
+    }
     return false;
   }
   bleDev.addEventListener('gattserverdisconnected', () => {

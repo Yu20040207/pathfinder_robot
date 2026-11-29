@@ -14703,3 +14703,18 @@ ECS `/opt/jc/web/car.html` 233370 B，md5 `888b2efa…`；
 
 **待用户实测**：① 平板 Chrome 白名单路径；② `https://8.163.69.109/car/` 路径（告警继续后蓝牙是否可选）。
 任一成功即把对应路径写进用户操作说明；两条都不行再考虑给 IP 签发证书（需要自建 CA 或改用可备案域名）。
+
+### 2026-11-29 15:00 · 「点蓝牙没反应」→ 不再用 disabled 静默吞点击（已部署）
+
+- 原因：`bleOpt.disabled = true` 时点击**不触发任何事件**，用户看到的就是"按键是坏的"，
+  而且没有任何文字说明为什么。
+- 改法：蓝牙项改成 `.dis`（灰）+ `aria-disabled`，**仍然可点**；点了 `chooseCtrlLink('ble')`
+  直接 `showToast(BLE_HELP[BLE_WHY])` 并**保持弹层打开**（方便看下面的步骤）。
+- 弹层新增一行**常驻自检** `#linkDiag`：`bleDiag()` 输出
+  `HTTPS✔/HTTP✘ · 蓝牙API✔/✘ · Chrome <版本>[WebView]/非Chrome/iOS浏览器`。
+  用户报这一行即可定位是"非安全上下文"还是"浏览器没有 API"。
+- `requestDevice` 失败提示补上 `e.name`（SecurityError / NotSupportedError …）。
+- 回归：`tests/test_ctrl_link.py::test_ble_option_clickable_but_marks_unavailable`（38 例通过），
+  并**禁止**再出现 `bleOpt.disabled = true`（有断言）。
+- 已部署：`/opt/jc/web/car.html` 234712 B、md5 `fce709c3…`；
+  80 与 443 从外网取回 md5 一致（备份 `car.html.bak.20261129-145446`）。

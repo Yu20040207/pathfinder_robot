@@ -124,12 +124,22 @@ def test_picker_has_three_options():
     assert 'id="linkPickerClose"' in picker
 
 
-def test_ble_option_disabled_without_web_bluetooth():
+def test_ble_option_clickable_but_marks_unavailable():
+    """2026-11-29 现场：蓝牙项用 `disabled` → 点了**完全没反应**，用户以为坏了。
+    现在必须：灰色但可点，点了明确说原因；并且弹层里有一行环境自检。"""
     html = page()
     assert 'navigator.bluetooth' in html
     assert '/iPad|iPhone|iPod/' in html
-    assert 'disabled = true' in html or 'bleOpt.disabled = true' in html
     assert '不支持网页蓝牙' in html
+    # 不许再靠 disabled 静默吞掉点击
+    assert 'bleOpt.disabled = true' not in html
+    assert "bleOpt.classList.add('dis')" in html
+    assert 'aria-disabled' in html
+    # 点了要有提示，且不关弹层
+    assert 'if (!BLE_OK) {' in html and 'showToast(BLE_HELP[BLE_WHY]' in html
+    # 环境自检行（HTTPS / 蓝牙API / 浏览器）
+    assert 'function bleDiag()' in html and "id=\"linkDiag\"" in html
+    assert "'HTTPS✔'" in html and "'蓝牙API✔'" in html
 
 
 def test_page_sends_link_preference():
