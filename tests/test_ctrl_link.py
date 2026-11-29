@@ -163,6 +163,16 @@ def test_ble_node_registers_just_works_agent():
     assert 'RequestAuthorization' in src and 'RequestConfirmation' in src
 
 
+def test_ble_connected_shows_check_and_cancel_button_styled():
+    """2026-11-29 用户要求：连上蓝牙后卡片显示「蓝牙 ✓」；控制链路的「取消」
+    要和其它按钮同一套风格（原来是浏览器默认灰按钮）。"""
+    html = page()
+    assert "'蓝牙 ✓'" in html                     # 连上打勾
+    assert "'蓝牙⟳'" in html and "'蓝牙✗'" in html  # 重连中/失败仍然区分
+    assert '#mapPickerClose, #linkPickerClose' in html   # 两处取消共用样式
+    assert 'width: 100%; padding: 12px 6px; border-radius: 10px' in html
+
+
 def test_ble_auto_reconnects_after_drop():
     """2026-11-29 实机：蓝牙链路只撑了 32 s（车端 15:00:15 连上、15:00:48 断开），
     页面一断就回落云控制 → 用户体感"蓝牙自己没了"。必须自动重连。"""

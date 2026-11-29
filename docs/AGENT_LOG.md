@@ -14794,3 +14794,15 @@ BlueZ 收到的配对确认**没人处理** → 超时。
 **另一处已验证的现象**：15:14:34 那条重连之后**稳定保持了 6 分钟以上**
 （`hcitool con` 有 `LE 5D:7F:F1:06:D1:01 handle 3585 state 1`），
 说明射频/共存没问题，不是信号问题；只在"配对喊话没人应"那一轮会掉。
+
+### 2026-11-29 15:20 · 页面：蓝牙连上打勾 + 「取消」按钮统一风格
+
+用户要求：「连接上蓝牙在蓝牙两个字后面打一个勾，并且把取消这个按键的风格改一下，改成跟其他的类似」。
+
+- `renderLinkCard()`：`ctrlLink==='ble' && bleRxChar` → **`蓝牙 ✓`**（原来只显示「蓝牙」）；
+  未连仍是 `蓝牙⟳`（重连中）/ `蓝牙✗`（失败）。
+- `#linkPickerClose` 原来**没有任何 CSS**（浏览器默认灰按钮）。现在与 `#mapPickerClose`
+  合并成同一条规则：`width:100%; padding:12px 6px; border-radius:10px; font-size:14px;
+  border:1px solid #238636; background:rgba(22,27,34,.92); color:#3fb950`，另加 `:active` 反馈。
+- 部署：241258 B，md5 `d6d721b0…`，80/443 两条入口一致。
+- 回归：`tests/test_ctrl_link.py::test_ble_connected_shows_check_and_cancel_button_styled`（44 例通过）。

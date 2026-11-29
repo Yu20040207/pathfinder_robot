@@ -161,9 +161,13 @@
   #linkBrowserWarn { font-size: 12px; color: #d29922; white-space: pre-line; }
   #linkOpenChrome { padding: 9px 12px; border-radius: 8px; border: 1px solid #1f6feb;
                     background: #0d1b33; color: #79c0ff; font-size: 13px; }
-  #mapPickerClose { padding: 12px 6px; border-radius: 10px; font-size: 14px;
+  /* 2026-11-29 用户要求：控制链路的「取消」改成和其它按钮一致的风格
+     （原来没样式，是浏览器默认灰按钮，跟上面的选项完全不搭） */
+  #mapPickerClose, #linkPickerClose {
+                    width: 100%; padding: 12px 6px; border-radius: 10px; font-size: 14px;
                     border: 1px solid #238636; background: rgba(22,27,34,.92);
                     color: #3fb950; }
+  #mapPickerClose:active, #linkPickerClose:active { background: #1b2a20; }
   .askCard { width: min(84vw, 320px); background: #161b22; border: 1px solid #30363d;
              border-radius: 14px; padding: 18px 16px; display: flex;
              flex-direction: column; gap: 12px; }
@@ -4043,7 +4047,9 @@ function renderLinkCard() {
   const el = $('linkState');
   if (!el) return;
   let text = linkLabel(ctrlLink);
-  if (ctrlLink === 'ble' && !bleRxChar) text = bleRetryTimer || bleRetryLeft > 0 ? '蓝牙⟳' : '蓝牙✗';
+  // 2026-11-29 用户要求：真的连上了就在「蓝牙」后面打勾（重连中/失败分别用 ⟳ / ✗）
+  if (ctrlLink === 'ble' && bleRxChar) text = '蓝牙 ✓';
+  else if (ctrlLink === 'ble' && !bleRxChar) text = bleRetryTimer || bleRetryLeft > 0 ? '蓝牙⟳' : '蓝牙✗';
   else if (ctrlLink !== 'ble' && linkActual && linkActual !== ctrlLink) {
     text = linkLabel(ctrlLink) + '·' + linkLabel(linkActual);
   }
