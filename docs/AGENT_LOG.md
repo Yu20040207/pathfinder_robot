@@ -15102,3 +15102,22 @@ return Twist()                                       # ← 返回全零
 
 ⚠️ **这是"限速参数散落多处"的第 4 道闸**：页面/云端/`mqtt_bridge`/底盘之外，**自动链还有
 `auto_command_gate`（丢弃式，不是限幅）**。改导航速度时必须一起核对它，否则表现为"车只转不走"。
+
+### 2026-11-29 16:39 · 闸门修复上车（已授权）
+
+- 上传 `auto_command_gate.py`（md5 `73fcea6e…`）→ 车上同路径，备份 `/tmp/auto_command_gate.py.bak.*`。
+- `systemctl restart fwr-nav` → 30 s 后核对：
+```
+fwr-nav=active
+map_server / amcl / controller_server / planner_server / behavior_server /
+velocity_smoother / bt_navigator   全部 active [3]
+collision_monitor_forward = active [3]
+/cmd_vel_auto_forward_filtered 19.8 Hz
+/explore/state = stopped            ← 16:30 那个卡住的 4 点任务已随重启清掉（之前的 busy 拒绝不会再来）
+motion_enabled = True（页面开着的门，未动）
+```
+- 车上 `grep` 确认：`MAX_LINEAR_MPM = .30`、`MAX_BOOSTED_LINEAR = .20`、
+  `cap = ... if self.speed_scale > 1.0 else self.MAX_LINEAR_MPM`。
+- **待用户实车验证**：再次点「开始导航」→ 应能直线到 0.30 m/s（弯道按包络降到 0.2~0.28），
+  不再"转一下就停"。若仍停，看 `journalctl -u fwr-base | grep "\[tx\]"` 是 `x`（零指令）
+  还是 `Rejected`（底盘拒收），两者指向完全不同的环节。
