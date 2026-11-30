@@ -270,6 +270,20 @@
     ⚠️ 改这条**必须改 `lookahead_time`**，只改 `lookahead_dist` 完全没用（有单测钉死
     `test_lookahead_at_cruise_damps_steering_lag`：巡航前视 ≥0.60 m、1.8 ≤ lookahead_time ≤ 2.6）。
     ⚠️ 别用"降巡航"来治它：摆的幅度 ∝ 转速需求，但根因是滞后，降速只是变慢。
+  - 🧭 **全局规划器 = Theta\*（2026-11-30 起，`nav2_theta_star_planner/ThetaStarPlanner`）**
+    **换的只是"全局路径生成"这一个 Nav2 插件**，控制器（RPP + 旋转 shim）、曲率降速、
+    代价地图、`collision_monitor`、行为树、恢复行为全部没动 →
+    **房间里的转弯手感由控制器决定，和这个插件无关**。
+    原因（车不动、只算路径的实测定案）：同一条**代价全 0**的直走廊（弦 10.04 m），
+    横向偏差峰峰 **Smac2D 0.73 m / NavFn 0.35 / Theta\* 0.12**，
+    绕行比 1.019 / 1.012 / **1.002** —— 手机上看就是「两点能直连却画成弯弧」，车跟着弧走 = 长走廊左右偏。
+    已排除：AMCL（`map→odom` 中位 0°）、控制器（路径角 3.6° vs 反推 3.5°）、
+    避障（弦 401 采样点代价全 0，而 Smac 的路径里还含 1 个代价 72 的格子 → 弧不是按代价选的）、
+    平滑权重与 Smac 代价权重（`w_data/w_smooth/cost_travel_multiplier` 实测全部无效）。
+    ⚠️ **别换回 Smac2D**（一换回去长走廊的弧和摆就复现），回归
+    `test_global_planner_is_theta_star_with_sane_weights` 钉死了插件名 + 权重参数。
+    ⚠️ 贴墙太近时**只调 `w_traversal_cost` 2.0 → 3.0/5.0**（只影响离墙多远，不影响直线性）；
+    窄处 `no valid path` 时先看 `how_many_corners` 是否还是 8。
   - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
     行驶中的 ω 由平滑器直接封顶 **0.63 rad/s**（`velocity_smoother.max_velocity[2]`，
     `min_velocity[2] = -0.63`）：这是 v=0.30 + 包络 0.40 下的可行角速度

@@ -230,3 +230,24 @@ def test_lookahead_at_cruise_damps_steering_lag():
     assert look <= p['max_lookahead_dist']
     # 低于 1.8 等于回到 0.45 m 的老增益；高于 2.6 窄房间会明显切内弯
     assert 1.8 <= p['lookahead_time'] <= 2.6
+
+
+def test_global_planner_is_theta_star_with_sane_weights():
+    """全局规划器必须是 Theta*（2026-11-30 起），且权重参数写全。
+
+    实测（车不动、只算路径）：同一条**代价全 0**的直走廊（弦 10.04 m），
+      横向偏差峰峰 Smac2D **0.73 m** / NavFn 0.35 / **Theta* 0.12**；
+      绕行比 1.019 / 1.012 / **1.002**。手机上看就是「两点能直连却画成弯弧」。
+    换成 Theta* 是修这个形态的唯一有效手段（平滑权重、Smac 代价权重实测全部无效）。
+    """
+    p = params('planner_server')
+    assert p['planner_plugins'] == ['GridBased']
+    g = p['GridBased']
+    assert g['plugin'] == 'nav2_theta_star_planner/ThetaStarPlanner', \
+        '有人把全局规划器换回去了？换之前先读这条的注释（会复现长走廊左右摆）'
+    assert g['how_many_corners'] == 8, '4 邻域在窄房间明显更容易 no valid path'
+    assert g['allow_unknown'] is False, '未知区当障碍，别让规划穿没扫到的墙'
+    # 代价构成必需项，缺了 Theta* 会用默认值且难排查
+    for k in ('w_euc_cost', 'w_traversal_cost', 'w_heuristic_cost'):
+        assert k in g, f'缺参数 {k}'
+    assert 1.0 <= g['w_traversal_cost'] <= 5.0, '穿行代价太小会贴墙，太大容易在窄处失败'

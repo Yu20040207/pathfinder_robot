@@ -15582,3 +15582,26 @@ yaml 历史注释里 2026-10-30 就为「贴障碍的大弧」调过这组权重
 
 **还剩一个"任意角"规划器没试**：`nav2_theta_star_planner`（已装，`/opt/ros/humble/lib/libnav2_theta_star_planner.so`）。
 Theta* 走**视线（line-of-sight）直连**，理论上在自由区里就是直线 —— 这是"要直"的最后一张牌。
+
+### 2026-11-30 10:5x · 全局规划器换成 Theta*（用户批准，已部署核对）
+
+**决策依据（车不动、`ComputePathToPose` 只算路径；同一对起终点 13.63,−4.04 → 23.23,−1.08）**
+| 规划器 | 10.04 m 弦：偏差峰峰 / 绕行 | 6.07 m | 2.04 m |
+| --- | --- | --- | --- |
+| `SmacPlanner2D`（原） | 0.73 m / 1.019 | 0.47 | 0.18 |
+| `NavfnPlanner` | 0.35 m / 1.012 | — | 0.05 |
+| **`ThetaStarPlanner`** | **0.12 m / 1.002** | **0.10** | **0.04** |
+
+**部署核对（`sudo systemctl restart fwr-nav`，约 30 s 就绪）**
+- `planner_server.GridBased.plugin = nav2_theta_star_planner/ThetaStarPlanner`、
+  `how_many_corners = 8`、`w_traversal_cost = 2.0`、`allow_unknown = false`；
+- 8 个生命周期节点全 `active [3]`，安全链 **19.8 Hz**；
+- `FollowPath.lookahead_time` 仍 **2.2**（上一轮的改动没回退）；
+- 部署后重新量：10.04 m → **pp 0.12 m / 绕行 1.002**，6.07 m → 0.10 / 1.002。**已验证（只算路径）**。
+- **实车跑（走廊 + 窄房间）尚未验证** —— 要盯：`no valid path` / `Running spin` / `front_stop` 次数、
+  门洞贴墙程度、`check_pose_fit.py` 位姿、以及 20 Hz 记录器里的摆幅。
+
+**改动**：`real_nav2.yaml` 的 `GridBased` 块（插件名 + `how_many_corners/w_euc_cost/
+w_traversal_cost/w_heuristic_cost`，旧的 Smac 专有键已删，历史见 git）；
+新增回归 `test_global_planner_is_theta_star_with_sane_weights`（12 passed）。
+**回滚**：把插件名改回 `nav2_smac_planner/SmacPlanner2D` + 重启 `fwr-nav`（Smac 的参数见 git 历史）。
