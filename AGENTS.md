@@ -284,6 +284,10 @@
     `test_global_planner_is_theta_star_with_sane_weights` 钉死了插件名 + 权重参数。
     ⚠️ 贴墙太近时**只调 `w_traversal_cost` 2.0 → 3.0/5.0**（只影响离墙多远，不影响直线性）；
     窄处 `no valid path` 时先看 `how_many_corners` 是否还是 8。
+    ✅ **实跑已验证（2026-11-30 10:53–10:57）**：同一审计口径下，弦空闲规划偏差峰峰中位
+    **0.65 → 0.08 m**、绕行 1.019 → **1.003**、可疑条数 28/35 → 8/56；
+    行驶帧换向 **0.46 → 0.18 次/s**；22 个目标 0 失败、0 `no valid path`、0 `spin`；
+    `front_stop` 17 次**全部发生在换插件之前**，换后 0 次（仅 4 分钟样本）。
   - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
     行驶中的 ω 由平滑器直接封顶 **0.63 rad/s**（`velocity_smoother.max_velocity[2]`，
     `min_velocity[2] = -0.63`）：这是 v=0.30 + 包络 0.40 下的可行角速度
