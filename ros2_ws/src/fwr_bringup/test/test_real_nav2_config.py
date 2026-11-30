@@ -207,3 +207,26 @@ def test_real_rviz_uses_guarded_two_point_panel_without_direct_goal_tool():
     assert '/two_point_preview_path' in rviz
     assert '/two_point_markers' in rviz
     assert 'nav2_rviz_plugins/GoalTool' not in rviz
+
+
+def test_lookahead_at_cruise_damps_steering_lag():
+    """巡航前视必须 ≥0.60 m，否则固件加速滞后会把转向环拖成左右极限环。
+
+    2026-11-30 长走廊现场（0.30 m/s）：
+      * `/cmd_vel_nav` → `/wheel/odom` 互相关峰值滞后 **0.45 s**；
+      * 36% 的采样里单轮加速度钉在固件 `ACCEL_MMPS2 = 150 mm/s²` 上（加速一侧被卡）；
+      * 前视只有 `0.30 × 1.5 = 0.45 m` 时转向增益 `2v/L = 1.33 /s` →
+        右打死 0.5 rad/s 转 34°、再左打死转回来，**±17°、周期约 2.5 s** 的摆。
+    真正生效的前视是 `clamp(v × lookahead_time, min_lookahead_dist, max_lookahead_dist)`，
+    `lookahead_dist` 在 `use_velocity_scaled_lookahead_dist: true` 时**不生效**，
+    所以这条约束必须写在 `lookahead_time` 上（回归时别再只改 lookahead_dist）。
+    """
+    p = params('controller_server')['FollowPath']
+    assert p['use_velocity_scaled_lookahead_dist'] is True
+    cruise = p['desired_linear_vel']
+    look = min(max(cruise * p['lookahead_time'], p['min_lookahead_dist']),
+               p['max_lookahead_dist'])
+    assert look >= 0.60, f'巡航前视只有 {look:.2f} m，转向增益过高会在直道上左右摆'
+    assert look <= p['max_lookahead_dist']
+    # 低于 1.8 等于回到 0.45 m 的老增益；高于 2.6 窄房间会明显切内弯
+    assert 1.8 <= p['lookahead_time'] <= 2.6

@@ -259,6 +259,17 @@
     单独把巡航改回 0.30（包络仍 0.30）会立刻复现 2026-11-30 09:11 的「一轮 300、一轮 74」。
     历史代价（仍在）：每米雷达观测 50→33 帧、每秒扫过 0.58 个前视距离、
     窄房间 `no valid path → spin` 触发次数比 0.20 高一个数量级（见 AGENT_LOG 11-29 17:0x）。
+  - 🌀 **长走廊左右摆 = 前视太短 + 固件加速滞后（2026-11-30 实测定案）**
+    `use_velocity_scaled_lookahead_dist: true` 时**真正生效的是
+    `clamp(v × lookahead_time, 0.40, 0.85)`，`lookahead_dist` 不生效**。
+    默认 `lookahead_time 1.5` → 0.30 m/s 只有 **0.45 m** 前视，转向增益 `2v/L = 1.33 /s`；
+    而固件单轮加速被 `ACCEL_MMPS2 150 mm/s²` 卡住 → `/cmd_vel_nav → /wheel/odom`
+    实测滞后 **0.45 s**（互相关峰值，36% 的采样加速度钉在 150）→ 闭环变成极限环：
+    右打死 0.5 rad/s 转 34°、再左打死转回来，**±17°、周期 2.5 s** 的左右摆。
+    现在 `lookahead_time: 2.2`（0.30 m/s → 0.66 m，增益 0.91 /s，−31%）。
+    ⚠️ 改这条**必须改 `lookahead_time`**，只改 `lookahead_dist` 完全没用（有单测钉死
+    `test_lookahead_at_cruise_damps_steering_lag`：巡航前视 ≥0.60 m、1.8 ≤ lookahead_time ≤ 2.6）。
+    ⚠️ 别用"降巡航"来治它：摆的幅度 ∝ 转速需求，但根因是滞后，降速只是变慢。
   - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
     行驶中的 ω 由平滑器直接封顶 **0.63 rad/s**（`velocity_smoother.max_velocity[2]`，
     `min_velocity[2] = -0.63`）：这是 v=0.30 + 包络 0.40 下的可行角速度

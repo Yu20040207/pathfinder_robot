@@ -174,6 +174,17 @@ controller_server:
       lookahead_dist: 0.52
       min_lookahead_dist: 0.40
       max_lookahead_dist: 0.85
+      # 2026-11-30 10:1x：`use_velocity_scaled_lookahead_dist` 打开时，真正生效的前视距离是
+      #   clamp(v × lookahead_time, min, max)，**`lookahead_dist` 并不生效**。
+      #   原来没写 lookahead_time（吃默认 1.5）→ 0.30 m/s 时只有 **0.45 m**，
+      #   转角增益 2v/L = 1.33 /s，而固件单轮加速被 `ACCEL_MMPS2 150` 卡住 →
+      #   `/cmd_vel_nav → /wheel/odom` 实测滞后 **0.45 s**（互相关峰值），
+      #   于是长走廊里出现 ±17° 的极限环：右打死 0.5 rad/s 转 34°，再左打死转回来，
+      #   周期约 2.5 s，看起来就是「转向过度、然后一直左右修正」（2026-11-30 现场）。
+      # 1.5 → 2.2：0.30 m/s 时前视 0.66 m，增益 1.33 → 0.91 /s（−31%），把相位裕度拉回来。
+      # ⚠️ 别低于 1.8（0.54 m）——那等于回到 0.45 m 的老增益；也别超过 2.6，
+      #    那样 0.30 m/s 时前视 0.78 m，窄房间里会明显切内弯。
+      lookahead_time: 2.2
       # 曲率越大线速度越低（转弯自动减速），配合下面的平滑器实现"丝滑"切换
       # 2026-11-02 回退：开启后控制器每帧 abort、/cmd_vel 无输出（车不动）。
       # 疑似曲率限速把线速度压到接近 0，RPP 判定"无进展"。
