@@ -15699,3 +15699,31 @@ w_traversal_cost/w_heuristic_cost`，旧的 Smac 专有键已删，历史见 git
    ③ BLE 会掉线（控制链路实测只撑 32 s）→ 需自动重连 + 退回电压斜率兜底。
    若有 **RS485/CAN/串口** 输出，优先走有线。
    到货后验证流程：扫描 → 枚举 GATT 服务/特征值 → 读一次通知帧 → 判断协议（约 30 分钟出结论）。
+
+### 2026-11-30 13:45 · 心跳监控 4 h 超时收尾 + **更正"前保停车次数"的统计口径**
+
+后台跑了 4 h 的只读心跳监控（每 10 s 一行 `[hb]`）到点退出（exit 124，正常超时）。累计（跨 Smac/Theta\* 两个时期，**不能用作 A/B**）：
+帧 2234、`顶300=0 顶400=0`（单轮从不撞包络）、`ω>0.631=0`、`spin=0`、`规划失败=0`、`进度失败=0`、`反向=330`。
+
+**⚠️ 重要更正**：它的 `前停` 计数（以及我之前说的"`front_stop` 17 次 / 换插件后 0 次"）**是错的**。
+`grep front_stop` 命中的是 **`[front_stop]: Creating Polygon`（配置期日志，每次 configure 一条）**，
+不是停车事件。今天共 48 条这种配置日志（= 48 次 configure），被我误读成"停车 17 次"。
+
+**正确口径**：`Robot to stop due to front_stop polygon` / `Robot to continue normal operation` /
+`Robot to slowdown for N percents due to front_slow polygon`。
+
+今天真实数据：
+| 指标 | 数值 |
+| --- | --- |
+| 真实前保停车事件 | **18** |
+| 恢复 | 22 |
+| `front_slow` 减速 | 5 |
+| `Goal succeeded` / `failed` | **90 / 0** |
+| `no valid path` / `Failed to make progress` | 0 / 0 |
+
+18 次停车**全部集中在 11:50 与 11:56–11:57**，而那两段时间**没有任何 `Goal accepted/succeeded`**
+→ 是"人/物进入停车多边形"触发的（当时车没在跟路径），**与 Theta\*／Smac 无关**，
+不需要因此调 `w_traversal_cost`。
+
+**教训**：`collision_monitor` 的"创建多边形"和"停车"日志里都带 `front_stop` 字样，
+统计事件必须用 `Robot to stop due to ...` 这种**动作句**去 grep。
