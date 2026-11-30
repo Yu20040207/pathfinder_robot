@@ -93,11 +93,17 @@ class PlanAudit(Node):
                 unk += 1
         # 路径自身是否穿墙
         path_occ = sum(1 for x, y in pts if self._cls(x, y) == 1)
+        # 摆的"瓣"数：偏差序列穿过中位线的次数（直线应=0~1，绕代价会来回穿）
+        if len(dev) >= 8:
+            mu = sum(dev) / len(dev)
+            lobes = sum(1 for a, b in zip(dev, dev[1:]) if (a - mu) * (b - mu) < 0)
+        else:
+            lobes = 0
         self.n += 1
         suspect = occ == 0 and unk < max(3, 0.15 * self.n) and span > self.threshold
         self.out.write(
             f'{datetime.now():%H:%M:%S},{len(pts)},{L:.2f},{plen:.2f},{plen / L:.3f},'
-            f'{span:.2f},{occ},{unk},{path_occ},{int(suspect)}\n')
+            f'{span:.2f},{occ},{unk},{path_occ},{lobes},{int(suspect)}\n')
         self.out.flush()
         if suspect:
             self.suspects += 1
@@ -119,7 +125,7 @@ def main():
     out_path = a.out or f'/tmp/plan_audit_{datetime.now():%Y%m%d_%H%M%S}.csv'
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write('time,n_pts,chord_m,path_m,detour_ratio,dev_span_m,'
-                'chord_occ,chord_unk,path_occ,suspect\n')
+                'chord_occ,chord_unk,path_occ,lobes,suspect\n')
         node = PlanAudit(f, a.threshold)
         try:
             rclpy.spin(node)
