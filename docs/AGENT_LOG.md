@@ -15452,3 +15452,10 @@ motion_enabled = True（页面开着的门，未动）
 回归 `test_lookahead_at_cruise_damps_steering_lag`（巡航前视 ≥0.60 m、1.8 ≤ lookahead_time ≤ 2.6）。
 **待实车验证**。若仍摆，下一张牌：`controller_frequency 10 → 20`（缩短死区 50 ms），
 再不够才动固件 `ACCEL_MMPS2`（要刷机、且影响手动起步手感，必须先问用户）。
+
+**部署（2026-11-30 10:1x，用户批准，只重启 `fwr-nav` 约 38 s）**
+- 上传 `real_nav2.yaml` / `test_real_nav2_config.py` / `tools/nav_wiggle_trace.py`，逐个 md5 双端一致。
+- 运行期核对：`FollowPath.lookahead_time = 2.2`（生效前视 0.30×2.2 = **0.66 m**）、
+  `desired_linear_vel 0.3`、`max_velocity [0.3, 0.0, 0.63]`、
+  8 个生命周期节点全 `active [3]`、安全链 **20.2 Hz**。
+- 20 Hz 记录器保持运行，下一轮可直接对比「航向摆幅 / ω 是否再触及 ±0.5」。
