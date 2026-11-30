@@ -177,8 +177,17 @@ controller_server:
       # 等门框退到身后，代价下降，速度自动恢复。这正是"过门慢"的主因。
       # 曲率降速早就是 false，这一条一直漏着。关掉它：
       use_cost_regulated_linear_velocity_scaling: false
-      use_regulated_linear_velocity_scaling: false
-      regulated_linear_scaling_min_radius: 0.9
+      # 2026-11-30（用户批准）：曲率降速**打开**，修「一个轮子飞转、另一个很慢」。
+      # 判据（单轮峰值 = v × (1 + 0.1585/r)，0.1585 = 轨距 0.317/2）：
+      #   巡航 0.20、单轮包络 0.30 时，全速能过的弯只有 r ≥ 0.33 m；
+      #   实测窄房间 r = 0.26 m（09:11 那几帧 300/74 mm/s）→ 外轮顶满、
+      #   `scale_velocity_to_wheel_limit` 再按比例砍 v → 车在小圈里「一轮飞转」。
+      # 打开后 r < min_radius 时 v = v·r/min_radius（下限 min_speed），
+      # 全半径范围单轮峰值 ≤ 0.253 m/s，永远碰不到 0.30 包络（回归已钉住）。
+      # ⚠️ 不能只开不管 min_speed：2026-11-02 那次 v 被压到≈0 导致控制器 abort，
+      #    当时 min_speed 是默认 0；现在 0.06 m/s（15 s 能走 0.9 m，远超进度判据 0.08 m）。
+      use_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.6
       regulated_linear_scaling_min_speed: 0.06
       use_velocity_scaled_lookahead_dist: true
       # Shim 已在路径起步时原地对准航向；RPP 再做一次“转-走-转”会形成

@@ -44,6 +44,46 @@ def test_real_frames_speed_and_recovery_policy():
     assert params('velocity_smoother')['min_velocity'][0] == 0.0
 
 
+
+def test_curvature_scaling_keeps_wheels_inside_envelope():
+    """巡航速度 + 弯道降速后，单轮峰值必须永远不碰 0.30 m/s 包络。
+
+    2026-11-30 现场：房间很窄时 RPP 要 ω=0.60~0.71 rad/s，而 v=0.20、包络 0.30 时
+    可行角速度只有 (0.30-0.20)/0.1585 = 0.631 rad/s。超出的部分被
+    `scale_velocity_to_wheel_limit` 按比例吃掉 → 外轮钉死 300、内轮 74、
+    线速度一起被砍（日志 `[tx] b'v 82.9 300.0'`），看起来像「原地一轮飞转」。
+
+    修法：打开 RPP 曲率降速，半径小于 min_radius 时按 r/min_radius 打折线速度。
+    这里按“单轮峰值 = v·(1 + 0.1585/r)”逐半径验证，禁止再配出会撞包络的组合。
+    """
+    controller = params('controller_server')
+    shim = controller['FollowPath']
+    cruise = shim['desired_linear_vel']
+    envelope = 0.30          # base_bridge auto 单轮包络
+    track = 0.317            # base_bridge_core track_m，换胎后必须同步改这里
+    half = track / 2.0
+
+    assert shim['use_regulated_linear_velocity_scaling'] is True
+    assert shim['regulated_linear_scaling_min_radius'] == 0.6
+    assert 0.0 < shim['regulated_linear_scaling_min_speed'] <= cruise
+    # 两道线速度闸必须和巡航一致（否则平滑器/闸门截断）
+    assert params('velocity_smoother')['max_velocity'][0] == cruise
+
+    def peak_wheel(radius):
+        v = cruise
+        if radius < shim['regulated_linear_scaling_min_radius']:
+            v = max(shim['regulated_linear_scaling_min_speed'],
+                    cruise * radius / shim['regulated_linear_scaling_min_radius'])
+        return v * (1.0 + half / radius)
+
+    # 0.15~5 m 逐 1 cm 扫一遍：全范围都不许超过包络
+    radii = [0.15 + 0.01 * i for i in range(int((5.0 - 0.15) / 0.01) + 1)]
+    worst = max(peak_wheel(r) for r in radii)
+    assert worst <= envelope + 1e-9, f'最坏单轮峰值 {worst:.3f} 超包络 {envelope}'
+    # 没有降速时 0.26 m 的弯必然撞包络（证明这个开关不是可选项）
+    assert cruise * (1.0 + half / 0.26) > envelope
+
+
 def test_costmaps_use_real_lidar_and_no_voxel():
     data = yaml.safe_load((ROOT / 'config' / 'real_nav2.yaml').read_text())
     for name, frame in [('local_costmap', 'odom'), ('global_costmap', 'map')]:

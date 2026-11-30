@@ -285,6 +285,25 @@
       回归 `test_real_nav2_config.py::test_global_costmap_marks_obstacles_only_near_field`。
     - 恢复旋转 `max_rotational_vel 0.5 rad/s`、AMCL `max_beams 180` / `update_min_a 0.05`。
     - 多文件上传一律逐个 `scp` 并 `md5sum` 比对（曾用一条管道把第二个 yaml 写成 0 字节）。
+  - 🌀 **弯道曲率降速（2026-11-30 打开，修「一轮飞转、另一轮很慢」）**
+    - 根因（可算）：单轮峰值 = `v × (1 + 0.1585/r)`（0.1585 = 轨距 0.317/2）。
+      巡航 0.20、auto 单轮包络 0.30 时，**全速能过的弯只有 r ≥ 0.33 m**；
+      窄房间里 RPP 要 ω=0.60~0.71 rad/s（可行上限 `(0.30−0.20)/0.1585 = 0.631`），
+      超出的部分被 `scale_velocity_to_wheel_limit` 按比例吃掉 →
+      外轮钉死 300、内轮 74、v 一起被砍（日志 `[tx] b'v 82.9 300.0'`），
+      看着就是「原地一顿一顿、一轮飞转」。0.30 时代更糟：ω 需求 ∝ v，
+      撞上限的帧从 4% 涨到 10.5%。
+    - 配置：`FollowPath.use_regulated_linear_velocity_scaling: true` +
+      `regulated_linear_scaling_min_radius: 0.6` + `min_speed: 0.06`。
+      r < 0.6 m 时 `v = v·r/0.6`（下限 0.06），**全半径单轮峰值 ≤ 0.253 m/s**，
+      永远碰不到 0.30 包络（回归 `test_curvature_scaling_keeps_wheels_inside_envelope`
+      按 0.15~5 m 逐 1 cm 扫峰值钉死）。
+    - ⚠️ **不许关掉这个开关**（关了窄房间必然复现）；**也不许把 min_speed 调成 0**
+      （2026-11-02 就是 v 被压到≈0 → 控制器每帧 abort、车不动）。
+      `min_speed 0.06` 在 15 s 内能走 0.9 m，远超进度判据（0.08 m / 15 s）。
+    - ⚠️ 想再提速到 0.30 **必须同时**把 auto 单轮包络从 0.30 抬到 0.40
+      （固件 `MAX_WHEEL_MMPS 400`，手动模式早就在用 0.40；`base_bridge` auto 分支
+      现在硬用默认 0.3）。否则 v=0.30 时连 r=5 m 的弯都要外轮 0.309 > 包络。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
   - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
     的停车多边形（只停不减速）。
