@@ -15559,3 +15559,26 @@ yaml 历史注释里 2026-10-30 就为「贴障碍的大弧」调过这组权重
 （Dijkstra、不做平滑），同一对起终点重量一次 —— 若变直即证明是 Smac2D 的几何特性。
 ⚠️ 本机 `tolerance`/`inflation_radius` 的 sed 探针失败（`inflation_radius` 在两处 costmap 各有一份，
 `tolerance` 另有 `1.0e-10` 干扰），这两项**没有测**，别当成"测过无效"。
+
+**NavFn 判定实验（2026-11-30 10:47，车未动，1 次重启，已还原 `md5 be8936c0…`）**
+把 `GridBased.plugin` 换成 `nav2_navfn_planner/NavfnPlanner`（Dijkstra、不做平滑），同一对起终点：
+
+| 规划器 | 弦长 10.03 m 偏差峰峰 | 绕行比 | 弦长 2.0 m 偏差峰峰 |
+| --- | --- | --- | --- |
+| Smac2D（现状） | **0.73 m** | 1.019 | 0.18 m |
+| NavFn（Dijkstra） | **0.35 m** | 1.012 | 0.05 m |
+
+→ 换规划器只能把弧砍一半，**换不来直线**；两种规划器都在"整片代价 0"的走廊里挑了一条略弯的路。
+⚠️ 期间 `chain_watchdog` 试图补 activate 报
+`No transition matching 3 found` + `Unable to start transition 3 from current state active`
+——是插件配置阶段 planner_server 尚未 active 时看门狗抢跑，**无害**（之后拿到 `active`、规划正常）。
+
+**关键新证据：这条弧不是按代价选的**
+同一对起终点，逐点把"弦"和"规划路径"代入 `/global_costmap/costmap`：
+- **弦：401 个采样点，代价全 0**；
+- **路径：193 个采样点里有 1 个代价 72**（坐标 (18.81,−3.03)）。
+→ 规划路径比直线**更贵**，说明它的形状不由代价决定，而是**搜索在平坦区里的 tie-break/势场漂移**
+（NavFn 走势场梯度、Smac2D 走栅格+内置平滑，两者都会漂）。
+
+**还剩一个"任意角"规划器没试**：`nav2_theta_star_planner`（已装，`/opt/ros/humble/lib/libnav2_theta_star_planner.so`）。
+Theta* 走**视线（line-of-sight）直连**，理论上在自由区里就是直线 —— 这是"要直"的最后一张牌。
