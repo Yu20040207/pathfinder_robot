@@ -132,16 +132,30 @@ def test_boost_scales_straight_only_not_rotation():
 
 
 def test_boosted_linear_is_clamped_below_the_wheel_ceiling():
-    """0.225 m/s 会触发固件超速锁存；倍速后的线速度必须封顶 0.20。"""
+    """倍速后的线速度必须封顶（2026-11-30 起 = 巡航上限 0.30，不再另设 0.20）。
+
+    0.18 × 1.25 = 0.225 现在**应该放行**（< 0.30）；0.26 × 1.25 = 0.325 才必须被削到 0.30。
+    两条一起断言，既证明倍速生效、也证明封顶还在。
+    """
     from geometry_msgs.msg import Twist
     from fwr_bringup.auto_command_gate import AutoCommandGate
+    assert AutoCommandGate.MAX_BOOSTED_LINEAR == AutoCommandGate.MAX_LINEAR_MPM == 0.30
+
     gate = AutoCommandGate()
     gate.speed_scale = 1.25
+    gate.observe_state('navigating', 1.0)
     cmd = Twist()
     cmd.linear.x = .18
-    gate.observe_state('navigating', 1.0)
     gate.observe_nav(cmd, 1.0)
-    assert abs(gate.select(None, None, 'navigating', 1.01).linear.x - .20) < 1e-9
+    assert abs(gate.select(None, None, 'navigating', 1.01).linear.x - .225) < 1e-9
+
+    gate = AutoCommandGate()
+    gate.speed_scale = 1.25
+    gate.observe_state('navigating', 2.0)
+    cmd = Twist()
+    cmd.linear.x = .26
+    gate.observe_nav(cmd, 2.0)
+    assert abs(gate.select(None, None, 'navigating', 2.01).linear.x - 0.30) < 1e-9
 
 
 def test_cap_covers_nav_cruise_speed():
@@ -166,10 +180,11 @@ def test_cap_covers_nav_cruise_speed():
     # speed_scale = 1.0（不倍速）时按 MAX_LINEAR_MPM 放行，所以平滑器的上限
     # 也必须落在这个范围内；MAX_BOOSTED_LINEAR 只约束真倍速那条路（≤0.20）。
     assert smoothed <= AutoCommandGate.MAX_LINEAR_MPM
-    # 上限也要守固件单轮上限（±300 mm/s），别为了迁就配置把地板抬过 0.30；
-    # 倍速上限仍钉在 0.20（0.225 会触发固件超速锁存），但它只作用于 speed_scale>1。
+    # 导航巡航的天花板仍是 **0.30 m/s**（用户 2026-11-30 明确批准的上限）。
+    # 抬到 0.40 的是**单轮包络**（给转弯留余量），不是线速度；两者别搞混。
     assert AutoCommandGate.MAX_LINEAR_MPM <= 0.30
-    assert AutoCommandGate.MAX_BOOSTED_LINEAR <= 0.20
+    # 倍速上限不许超过巡航上限，否则 speed_scale>1 时反而把车压慢。
+    assert AutoCommandGate.MAX_BOOSTED_LINEAR <= AutoCommandGate.MAX_LINEAR_MPM
 
     gate = AutoCommandGate()
     gate.observe_state('navigating', 1.0)

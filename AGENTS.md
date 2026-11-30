@@ -243,26 +243,27 @@
 | 手动 | **0.40 m/s** | **0.74 rad/s** | 页面 `MAX_LINEAR/MAX_ANGULAR` → 云端 `JC_MAX_LINEAR/ANGULAR` → 车端 `mqtt_bridge.max_linear_mps/max_angular_rps` → 底盘 `base_bridge.manual_max_speed_mps` |
 | 建图摇杆 | **0.30** | **0.60** | 页面 `MAP_MAX_LINEAR/MAP_MAX_ANGULAR`（**手动提速时不许跟着改**） |
 | 跟随 | **0.38** | **0.74** | `follow_core.DEFAULTS` 的 `vmax` / `max_wheel_mps` / `steer_wmax` / `wmax` / `lidar_wmax` |
-| 导航 | **0.20** | 原地 0.55；行驶中随包络缩放 | `real_nav2.yaml`（2026-11-29 17:2x 用户要求 0.30→**0.20** 回退）；倒车 ≤ **0.12** |
+| 导航 | **0.30** | 原地 0.55；行驶中 ω ≤ **0.63**（曲率降速） | `real_nav2.yaml`（2026-11-30 10:0x 用户批准 B 方案 0.20→**0.30**，同时 auto 单轮包络 0.30→**0.40**）；倒车 ≤ **0.12** |
 
 - 手动链是**四道闸**：页面 → 云端 `jc-api` env（drop-in `deploy/ecs/jc-api-speed.conf`）→ 车端 `mqtt_bridge` → 底盘 `manual_max_speed_mps`。
   **任何一个比其它小，摇杆推满就只到最小那个**（2026-11-26 现场：页面/桥/底盘都 0.40 了，云端还是 0.30 → 结果最快 0.3）。
 - 回归：`tests/test_manual_speed_chain.py`（页面 ≤ 云端 ≤ 桥 ≤ 底盘、建图摇杆保持 0.30/0.60 且三处发送都带上限）。
-- 🚗 **导航模式实际速度上限（2026-11-29 17:2x 实机核对：`desired_linear_vel 0.2` / `max_velocity [0.2,…]` / `MAX_LINEAR_MPM 0.2` 三处一致）**
-  - 直线 **0.20 m/s**（2026-11-29 17:2x 用户要求，从 0.30 回退；16:22 之前就是 0.20）：
-    `FollowPath.desired_linear_vel = 0.20` 且 `velocity_smoother.max_velocity = [0.20, 0.0, 1.0]`
-    且 `auto_command_gate.MAX_LINEAR_MPM = 0.20`——**三处必须同步改**，
-    前两处不同步会被平滑器截断（2026-11-02 旧坑），第三处小于巡航会被**整帧丢弃**
-    （2026-11-29 16:30「原地转一下就停」）。
-    0.20 只占固件单轮上限 ±300 mm/s 的 67%，转弯不用缩速度；
-    `max_accel 0.35` → 0→0.20 约 0.57 s；`max_decel -0.9` → 停稳 0.22 s / 2.2 cm。
-    ⛔ **别再单方面提到 0.30**：实测 0.30 时每米雷达观测从 50 帧掉到 33 帧、
-    每秒扫过 0.58 个前视距离（0.20 为 0.38），窄房间里「no valid path → spin 恢复」
-    的触发次数从一天 1 次涨到一小时 5 次（见 `docs/AGENT_LOG.md` 2026-11-29 17:0x / 17:2x）。
+- 🚗 **导航模式实际速度上限（2026-11-30 10:0x 起：`desired_linear_vel 0.30` / `max_velocity [0.30,0,0.63]` / `MAX_LINEAR_MPM 0.30` / auto 单轮包络 **0.40**）**
+  - 直线 **0.30 m/s**（2026-11-30 10:0x 用户批准 B 方案，从 0.20 提回）：
+    `FollowPath.desired_linear_vel = 0.30`、`velocity_smoother.max_velocity = [0.30, 0.0, 0.63]`、
+    `auto_command_gate.MAX_LINEAR_MPM = 0.30`、`base_bridge.nav_max_wheel_mps = 0.40`
+    ——**四处必须同步改**，前三处不同步会被平滑器截断/整帧丢弃（2026-11-02、11-29 两个旧坑），
+    第四处不抬则 0.30 在每个弯上都会顶满单轮（见下面的曲率降速）。
+    `max_accel 0.35` → 0→0.30 约 0.86 s；`max_decel -0.9` → 停稳 0.33 s。
+  - ⛔ **0.30 是"有条件的批准"**：它只在「包络 0.40 + 曲率降速开 + ω≤0.63」同时成立时才安全。
+    单独把巡航改回 0.30（包络仍 0.30）会立刻复现 2026-11-30 09:11 的「一轮 300、一轮 74」。
+    历史代价（仍在）：每米雷达观测 50→33 帧、每秒扫过 0.58 个前视距离、
+    窄房间 `no valid path → spin` 触发次数比 0.20 高一个数量级（见 AGENT_LOG 11-29 17:0x）。
   - 原地对准 **0.55 rad/s**（`FollowPath.rotate_to_heading_angular_vel`）。
-    行驶中的 ω 受**单轮包络**约束：固件单轮 ±300 mm/s，
-    `scale_velocity_to_wheel_limit(max_wheel=0.30)` + `track_m 0.317` ⇒
-    v=0.20 时 ω ≤ **≈0.63 rad/s**（按比例缩放 v/ω，保持转弯半径不变）。
+    行驶中的 ω 由平滑器直接封顶 **0.63 rad/s**（`velocity_smoother.max_velocity[2]`，
+    `min_velocity[2] = -0.63`）：这是 v=0.30 + 包络 0.40 下的可行角速度
+    `(0.40−0.30)/0.1585 = 0.631`。**封在平滑器上比让 `scale_velocity_to_wheel_limit`
+    事后砍 v 更好**——后者会外轮钉死、内轮爬，也就是「一轮飞转」那个形态。
   - ⚠️ **自动链第 4 道闸 `auto_command_gate.MAX_LINEAR_MPM` 必须 ≥ 导航巡航速度**
     （2026-11-29 现场：提到 0.30 后它仍卡 0.20，>0.20 的前进指令被**整帧丢弃**，
     表现「原地转一下就停」+ `controller_server: Failed to make progress`）。
@@ -295,15 +296,18 @@
       撞上限的帧从 4% 涨到 10.5%。
     - 配置：`FollowPath.use_regulated_linear_velocity_scaling: true` +
       `regulated_linear_scaling_min_radius: 0.6` + `min_speed: 0.06`。
-      r < 0.6 m 时 `v = v·r/0.6`（下限 0.06），**全半径单轮峰值 ≤ 0.253 m/s**，
-      永远碰不到 0.30 包络（回归 `test_curvature_scaling_keeps_wheels_inside_envelope`
-      按 0.15~5 m 逐 1 cm 扫峰值钉死）。
+      r < 0.6 m 时 `v = v·r/0.6`（下限 0.06）：0.20 巡航时**全半径单轮峰值 ≤ 0.253**，
+      0.30 巡航时 ≤ **0.379**（都留出包络余量，0.30 时代包络已是 0.40）。
+      回归 `test_curvature_scaling_keeps_wheels_inside_envelope` 按 0.15~5 m 逐 1 cm 扫峰值，
+      并从 `real_mapping.launch.py` 读包络、从 `firmware/.../control.h` 读 `MAX_WHEEL_MMPS`
+      做交叉校验，还钉住「`max_velocity[2] ≤ (包络−巡航)/0.1585`」。
     - ⚠️ **不许关掉这个开关**（关了窄房间必然复现）；**也不许把 min_speed 调成 0**
       （2026-11-02 就是 v 被压到≈0 → 控制器每帧 abort、车不动）。
       `min_speed 0.06` 在 15 s 内能走 0.9 m，远超进度判据（0.08 m / 15 s）。
-    - ⚠️ 想再提速到 0.30 **必须同时**把 auto 单轮包络从 0.30 抬到 0.40
-      （固件 `MAX_WHEEL_MMPS 400`，手动模式早就在用 0.40；`base_bridge` auto 分支
-      现在硬用默认 0.3）。否则 v=0.30 时连 r=5 m 的弯都要外轮 0.309 > 包络。
+    - ✅ **0.30 已按这个条件实施（2026-11-30 10:0x）**：包络走 `base_bridge.nav_max_wheel_mps`
+      （默认 0.30，launch 设 **0.40**，固件 `MAX_WHEEL_MMPS 400` 一致；手动通道用
+      `manual_max_speed_mps` 0.40，互不影响）。再往上提速必须同时抬包络 + 降 ω，
+      否则 v=0.30 时连 r=5 m 的弯都要外轮 0.309 > 0.30。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
   - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
     的停车多边形（只停不减速）。

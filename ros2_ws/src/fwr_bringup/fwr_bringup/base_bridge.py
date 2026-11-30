@@ -138,6 +138,12 @@ class BaseBridgeNode(Node):
         # 雷达偶发 2 s 卡顿（本机已知硬件问题）不该把车掐停 —— 那正是
         # "按住 W 一卡一卡"的直接原因。自动/导航链路仍然强制要求雷达。
         self.declare_parameter('manual_requires_scan', False)
+        # 导航（auto）链路的**单轮**包络，默认 0.30 = 与固件旧假设一致。
+        # 2026-11-30 用户批准 B 方案：巡航 0.30 m/s 时 0.30 包络没有任何转弯余量
+        # （全速只能过 r ≥ 0.33 m 的弯），launch 把它设成 **0.40**
+        # （固件 MAX_WHEEL_MMPS 400，手动通道 manual_max_speed_mps 早就是 0.40）。
+        # ⚠️ 只作用于 auto 分支，手动/跟随/建图一律不受影响（模式隔离）。
+        self.declare_parameter('nav_max_wheel_mps', 0.30)
         # 导航倒退限速（绝对值）：车尾 4 点超声覆盖有限，慢一点更稳
         self.declare_parameter('max_reverse_mps', 0.12)
         self.declare_parameter('heading_hold_gain', 1.5)
@@ -357,7 +363,8 @@ class BaseBridgeNode(Node):
                 cap = abs(float(self.get_parameter('max_reverse_mps').value))
                 nav_v = max(nav_v, -cap)
             auto_v, auto_w = scale_velocity_to_wheel_limit(
-                nav_v, msg.angular.z, self._core.track_m)
+                nav_v, msg.angular.z, self._core.track_m,
+                max_wheel_mps=float(self.get_parameter('nav_max_wheel_mps').value))
             # v 与 ω 同比缩放，保持曲率（转弯半径）不变
             wheel_scale = float(self.get_parameter('wheel_speed_scale').value)
             auto_v *= wheel_scale

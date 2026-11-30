@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import yaml
@@ -26,13 +27,15 @@ def test_real_frames_speed_and_recovery_policy():
     # 倒退只用于显式脱困动作；nav_reverse_ok 仍保留（作为那类动作的门槛），
     # 单测见 test_nav_reverse.py。
     assert shim['allow_reversing'] is False
-    # 2026-11-29 17:2x（用户要求）：导航巡航回退 **0.30 → 0.20 m/s**。
+    # 2026-11-29 17:2x 曾回退 0.30 → 0.20；**2026-11-30 10:0x 用户批准 B 方案回到 0.30**，
+    # 前提是 ① auto 单轮包络 0.30→0.40（固件 MAX_WHEEL_MMPS 400）、② 曲率降速打开、
+    # ③ 平滑器 ω 上限压到可行值 —— 三条缺一不可，下面逐条钉住。
     # ⚠️ 两道闸必须一致，否则平滑器会把控制器截断（2026-11-02 的旧坑）；
     # 另外 `auto_command_gate.MAX_LINEAR_MPM` 也必须 ≥ 这个值（丢弃式闸门，
     # 见 test_auto_command_gate.py::test_cap_covers_nav_cruise_speed）。
-    assert shim['desired_linear_vel'] == 0.20
-    assert params('velocity_smoother')['max_velocity'][0] == 0.20
-    # 固件单轮硬限 ±300 mm/s：巡航不许超过它，否则每帧都被包络缩放（弯道会掉速）。
+    assert shim['desired_linear_vel'] == 0.30
+    assert params('velocity_smoother')['max_velocity'][0] == 0.30
+    # 导航巡航天花板仍是 0.30（用户定），包络抬到 0.40 是给转弯留余量。
     assert shim['desired_linear_vel'] <= 0.30
     # 航向对准交给 Rotation Shim；RPP 再开 rotate_to_heading 会和它形成极限环
     assert shim['use_rotate_to_heading'] is False
@@ -46,7 +49,7 @@ def test_real_frames_speed_and_recovery_policy():
 
 
 def test_curvature_scaling_keeps_wheels_inside_envelope():
-    """巡航速度 + 弯道降速后，单轮峰值必须永远不碰 0.30 m/s 包络。
+    """巡航速度 + 弯道降速后，单轮峰值必须永远不碰 auto 单轮包络。
 
     2026-11-30 现场：房间很窄时 RPP 要 ω=0.60~0.71 rad/s，而 v=0.20、包络 0.30 时
     可行角速度只有 (0.30-0.20)/0.1585 = 0.631 rad/s。超出的部分被
@@ -59,15 +62,31 @@ def test_curvature_scaling_keeps_wheels_inside_envelope():
     controller = params('controller_server')
     shim = controller['FollowPath']
     cruise = shim['desired_linear_vel']
-    envelope = 0.30          # base_bridge auto 单轮包络
     track = 0.317            # base_bridge_core track_m，换胎后必须同步改这里
     half = track / 2.0
+
+    # 包络从 launch 里读（它才是 base_bridge 真正吃到的值），并从固件头文件读出硬上限
+    # ——两头一起校验，任何一个漂了都会红。
+    launch = (ROOT / 'launch' / 'real_mapping.launch.py').read_text()
+    m = re.search(r"'nav_max_wheel_mps':\s*([0-9.]+)", launch)
+    assert m, 'launch 里找不到 nav_max_wheel_mps（导航单轮包络）'
+    envelope = float(m.group(1))
+    fw = (ROOT.parents[2] / 'firmware' / 'esp32s3_base_control' / 'main' / 'control.h').read_text()
+    fw_max = float(re.search(r'#define MAX_WHEEL_MMPS\s+([0-9.]+)f', fw).group(1)) / 1000.0
+    assert 0.30 < envelope <= fw_max, f'包络 {envelope} 必须 ≤ 固件 {fw_max}'
 
     assert shim['use_regulated_linear_velocity_scaling'] is True
     assert shim['regulated_linear_scaling_min_radius'] == 0.6
     assert 0.0 < shim['regulated_linear_scaling_min_speed'] <= cruise
     # 两道线速度闸必须和巡航一致（否则平滑器/闸门截断）
-    assert params('velocity_smoother')['max_velocity'][0] == cruise
+    smoother = params('velocity_smoother')
+    assert smoother['max_velocity'][0] == cruise
+    # ω 上限必须是 v=巡航、包络下界时的可行角速度：超过它 base_bridge 就会砍 v，
+    # 也就是 2026-11-30 09:11「外轮 300、内轮 74」的成因。
+    feasible_w = (envelope - cruise) / half
+    assert smoother['max_velocity'][2] <= feasible_w + 1e-9, (
+        f'ω 上限 {smoother["max_velocity"][2]} 超过可行值 {feasible_w:.3f}')
+    assert smoother['min_velocity'][2] == -smoother['max_velocity'][2]
 
     def peak_wheel(radius):
         v = cruise

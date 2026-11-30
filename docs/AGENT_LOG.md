@@ -15343,3 +15343,38 @@ motion_enabled = True（页面开着的门，未动）
 `spin 0`、`no valid path 0`、`Failed to make progress 0`、`front_stop 3`、
 `rotate-clear 12`（仍是"转弯方向被挡→清掉转向分量"的正常否决，但因为 v 已按曲率降下来，
 **不再产生 300/74 的单轮顶满**）。两轮结果一致 → 曲率降速的效果可复现。
+
+### 2026-11-30 10:0x · B 方案：导航回到 0.30（必须与包络 0.40 + 曲率降速 + ω≤0.63 一起）
+
+用户看完 0.20 + 曲率降速的验证（321 帧 0 hard、13 个目标成功）后选 B：「回到 0.30」。
+前提是上一轮算出来的结论：**只提速不改包络**，0.30 会在每个弯上重新顶满单轮。
+
+**改动（四处必须同步，另有 ω 上限）**
+| 项 | 原 | 现 | 位置 |
+| --- | --- | --- | --- |
+| 巡航线速度 | 0.20 | **0.30** | `FollowPath.desired_linear_vel` |
+| 平滑器上限 | `[0.20, 0, 1.0]` | **`[0.30, 0, 0.63]`** | `velocity_smoother.max_velocity`（`min_velocity[2] = -0.63`） |
+| 闸门上限 | 0.20 | **0.30** | `auto_command_gate.MAX_LINEAR_MPM`（`MAX_BOOSTED_LINEAR` 同步 0.30） |
+| **auto 单轮包络** | 默认 0.30 | **0.40** | 新增 `base_bridge.nav_max_wheel_mps`（launch `real_mapping.launch.py` 设 0.40） |
+
+- 包络依据：固件 `control.h: MAX_WHEEL_MMPS 400.0f`、`base_protocol.MAX_WHEEL_MMPS = 400.0`，
+  手动通道 `manual_max_speed_mps` 2026-11-26 起就是 0.40 —— **只有 auto 分支被函数默认值卡在 0.30**。
+  新增参数默认仍 0.30，只有 launch 显式设 0.40，手动/建图/跟随一律不受影响（模式隔离）。
+- ω 上限 0.63 = `(0.40 − 0.30) / 0.1585 = 0.631 rad/s`：**把"超可行角速度"堵在平滑器上**，
+  而不是让 `scale_velocity_to_wheel_limit` 事后按比例砍 v（那个砍法就是「外轮 300、内轮 74」）。
+  原地对准 0.55 / `spin` 0.5 都低于 0.63，不受影响。
+- 曲率降速（`min_radius 0.6`）继续开：0.30 巡航下**全半径单轮峰值 ≤ 0.379 < 0.40**。
+
+**回归**
+- `test_curvature_scaling_keeps_wheels_inside_envelope` 现在：从 launch 读 `nav_max_wheel_mps`
+  当包络、从 `firmware/.../control.h` 读 `MAX_WHEEL_MMPS` 交叉校验、按 0.15~5 m 逐 1 cm
+  扫单轮峰值、并钉住 `max_velocity[2] ≤ (包络−巡航)/0.1585` 与 `min_velocity[2] == -max`。
+- `test_cap_covers_nav_cruise_speed`：`MAX_BOOSTED_LINEAR ≤ MAX_LINEAR_MPM`。
+- `test_boosted_linear_is_clamped_below_the_wheel_ceiling`：0.18×1.25=0.225 放行、0.26×1.25→0.30 封顶。
+- **顺手修正两条过期断言**（与本次改动同源：单轮上限 2026-11-26 已 300→400）
+  `test_base_bridge_core::test_invalid_or_excessive_command_is_rejected`（0.31 现在合法，改 0.45 才越界）、
+  `test_base_protocol::test_wheel_speed_rejects_nonfinite_and_out_of_range`（改用 `MAX_WHEEL_MMPS ± 0.01`）。
+- 5 个相关测试文件 **57 passed**。
+
+**待做**：车端部署 + 实车跑一轮（用户须批准重启 `fwr-nav`）。风险点：0.30 时直线占固件 400 的 75%、
+每米雷达观测 50→33 帧的代价仍在；窄房间 `no valid path → spin` 可能回升。

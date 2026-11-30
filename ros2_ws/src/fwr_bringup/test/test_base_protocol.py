@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from fwr_bringup.base_protocol import encode_wheel_speed, parse_handshake, parse_state_line
+from fwr_bringup.base_protocol import encode_wheel_speed, parse_handshake, parse_state_line, MAX_WHEEL_MMPS
 
 
 def test_complete_state_line_preserves_counts_and_fault():
@@ -31,7 +31,9 @@ def test_version_handshake_accepts_only_v2():
     assert parse_handshake('BASE_CONTROL_V1') is False
 
 
-@pytest.mark.parametrize('value', [math.nan, math.inf, -math.inf, 300.01, -300.01])
+# 越界值跟着 MAX_WHEEL_MMPS 走（2026-11-26 起是 400，别再写回 300）。
+@pytest.mark.parametrize('value', [math.nan, math.inf, -math.inf,
+                                   MAX_WHEEL_MMPS + 0.01, -MAX_WHEEL_MMPS - 0.01])
 def test_wheel_speed_rejects_nonfinite_and_out_of_range(value):
     with pytest.raises(ValueError):
         encode_wheel_speed(value, 0)

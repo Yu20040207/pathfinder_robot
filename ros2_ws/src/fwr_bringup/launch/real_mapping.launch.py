@@ -112,6 +112,10 @@ def generate_launch_description():
         Node(package='fwr_bringup', executable='base_bridge', name='base_bridge',
              output='screen', condition=IfCondition(LaunchConfiguration('start_base')),
              parameters=[{'motion_enabled': False,
+                          # 导航单轮包络 0.30 → 0.40（2026-11-30 用户批准 B 方案）：
+                          # 固件 MAX_WHEEL_MMPS 400 本来允许，巡航 0.30 需要这 25% 余量转弯。
+                          # 手动通道另用 manual_max_speed_mps，互不影响。
+                          'nav_max_wheel_mps': 0.40,
                           'use_sim_time': use_sim_time}]),
         Node(package='fwr_imu', executable='dm_imu_node', name='dm_imu_l1',
              condition=_both('start_base', 'start_imu'), output='screen',

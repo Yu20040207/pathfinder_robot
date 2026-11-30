@@ -28,9 +28,13 @@ def test_forward_reverse_and_positive_ccw_mapping():
 
 
 def test_invalid_or_excessive_command_is_rejected():
+    # 单轮硬上限自 2026-11-26 起是 **400 mm/s**（`base_protocol.MAX_WHEEL_MMPS`，
+    # 与固件 `control.h` 一致；手动 0.40 m/s 需要它）。所以 0.31 m/s（310 mm/s）**合法**，
+    # 必须用 0.45（450 mm/s）才越界。2026-11-30 导航包络抬到 0.40 时顺手纠正了这条陈旧断言。
     core = ready_core()
+    assert core.accept_cmd(.31, 0, .01) == (310, 310)
     with pytest.raises(ValueError):
-        core.accept_cmd(.31, 0, .01)
+        core.accept_cmd(.45, 0, .01)
     with pytest.raises(ValueError):
         core.accept_cmd(float('nan'), 0, .01)
     assert core.step(None, .02).command == b'x'
