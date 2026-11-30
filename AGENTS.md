@@ -304,10 +304,13 @@
     - ⚠️ **不许关掉这个开关**（关了窄房间必然复现）；**也不许把 min_speed 调成 0**
       （2026-11-02 就是 v 被压到≈0 → 控制器每帧 abort、车不动）。
       `min_speed 0.06` 在 15 s 内能走 0.9 m，远超进度判据（0.08 m / 15 s）。
-    - ✅ **0.30 已按这个条件实施（2026-11-30 10:0x）**：包络走 `base_bridge.nav_max_wheel_mps`
-      （默认 0.30，launch 设 **0.40**，固件 `MAX_WHEEL_MMPS 400` 一致；手动通道用
-      `manual_max_speed_mps` 0.40，互不影响）。再往上提速必须同时抬包络 + 降 ω，
-      否则 v=0.30 时连 r=5 m 的弯都要外轮 0.309 > 0.30。
+    - ✅ **0.30 已按这个条件实施（2026-11-30 09:4x 部署+验证）**：包络走
+      `base_bridge.nav_max_wheel_mps`（默认 0.30，launch 设 **0.40**，固件
+      `MAX_WHEEL_MMPS 400` 一致；手动通道用 `manual_max_speed_mps` 0.40，互不影响）。
+      再往上提速必须同时抬包络 + 降 ω，否则 v=0.30 时连 r=5 m 的弯都要外轮 0.309 > 0.30。
+    - ⚠️ **新增 ROS 参数必须重启 `fwr-base` 才生效**：老进程里没声明过，`ros2 param set`
+      只会回 `Parameter not set`（2026-11-30 现场踩到）。只改 yaml/launch 也要重启对应服务，
+      python 虽是符号链接安装但**参数声明在进程启动时**。
   - 倒车 **≤ 0.12 m/s**（`max_reverse_mps`，且车尾守卫必须无近障）。
   - `wheel_speed_scale = 1.0`（没有额外缩放）；夹在底盘之前还有 `collision_monitor`
     的停车多边形（只停不减速）。

@@ -15378,3 +15378,26 @@ motion_enabled = True（页面开着的门，未动）
 
 **待做**：车端部署 + 实车跑一轮（用户须批准重启 `fwr-nav`）。风险点：0.30 时直线占固件 400 的 75%、
 每米雷达观测 50→33 帧的代价仍在；窄房间 `no valid path → spin` 可能回升。
+
+**部署 + 验证（2026-11-30 09:41–09:45，用户逐次批准）**
+- 10 个文件逐个 `scp` + `md5sum` 双端一致（yaml / gate / base_bridge / launch / 4 个测试 / 两份文档）。
+- ⚠️ **先踩到一个坑**：`ros2 param set /base_bridge nav_max_wheel_mps 0.40` 不可行 ——
+  运行中的 base_bridge 是 09:06 启动的**老进程**，根本没声明这个参数，返回 `Parameter not set`。
+  **新增 ROS 参数必须重启 `fwr-base`**（参数声明在进程启动时；python 虽是符号链接安装也救不了）。
+- 因此实际执行顺序：`stop fwr-nav` → `restart fwr-base` → 等就绪 → `start fwr-nav`。
+  底盘栈中断约 25 s；启动期雷达看门狗杀掉过一次后雷达（exit -9）并由 launch 重拉，
+  `/scan 10.6 Hz`、`/scan_rear 10.7 Hz`、`/scan_merged 10.0 Hz`、`/imu/data_raw 99.7 Hz` 均正常。
+- 运行期核对（09:45）：
+  | 项 | 值 |
+  | --- | --- |
+  | `FollowPath.desired_linear_vel` | **0.3** |
+  | `velocity_smoother.max_velocity` | **[0.3, 0.0, 0.63]** |
+  | `velocity_smoother.min_velocity` | [0.0, 0.0, **-0.63**] |
+  | `base_bridge.nav_max_wheel_mps` | **0.4** |
+  | 曲率降速 | `true` / `min_radius 0.6` / `min_speed 0.06` |
+  | `auto_command_gate.speed_scale` | 1.0 |
+  | 8 个生命周期节点 | 全 `active [3]` |
+  | `/cmd_vel_auto_forward_filtered`（安全链） | **20.89 Hz** |
+- `motion_enabled` 随 base 重启回到 **false**（`/base/ready` 也因门未开而为 false），
+  需要用户在页面重新授权；这不是故障。
+- ⚠️ **实车 0.30 尚待验证**（用户下一轮跑）。
