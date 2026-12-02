@@ -14202,6 +14202,8 @@ build_system_prompt(now=None)  # SYSTEM_PROMPT + time_sentence()
 **验证**
 - `PYTHONPATH=ros2_ws/src/fwr_bringup python3 -m pytest tests/test_arm_kinematics.py -q` → **20 passed**。
 - `python3 tools/arm_reach_check.py` → 上面三张表（高度带 / 距离×高度矩阵 / 车必须停多近 / 肩高扫描）。
+- `python3 tools/plot_arm_workspace.py` → `docs/hardware/img/arm-workspace.png`（300 dpi，3300×1680）。
+  左图是侧视可达空间（含车体、肩关节、三条够程线），右图是够程随高度的衰减曲线。
 - 全部是**离线计算**，没有连实机、没有动任何服务、没有打开运动门。
 
 **未验证 / 待定**
@@ -15727,3 +15729,45 @@ w_traversal_cost/w_heuristic_cost`，旧的 Smac 专有键已删，历史见 git
 
 **教训**：`collision_monitor` 的"创建多边形"和"停车"日志里都带 `front_stop` 字样，
 统计事件必须用 `Robot to stop due to ...` 这种**动作句**去 grep。
+
+---
+
+## 2026-12-02 4G 换卡：广电卡欠费未复机 → 换中国移动卡 + APN `cmnet` 后恢复（已实机验证）
+
+**背景**：11-30 起 4G 静默死亡；12-01 确认是**欠费停机**（用户充值 14:53），但到 12-02 早上
+（18 小时后）仍未复机。期间做的检查与结论（留档，避免下次重复排查）：
+
+| 检查 | 结果 | 说明 |
+| --- | --- | --- |
+| `mmcli --3gpp-scan` | `46000/46011/46001` 全 `forbidden`、`46015`（广电）不出现 | 复位前后**逐字相同** |
+| `--disable/--enable/--3gpp-register-home` | `Timeout was reached`，60 s 内一直 `idle` | 射频复位无效 |
+| USB 重新授权 `3-9.1/authorized 0→1` | 模块 25 s 后重新枚举、端口齐全 | **可排除模块/枚举问题** |
+| `pppd` 日志 | **`Sent 664054 bytes, received 0 bytes`** | 对端零应答 = 数据面被运营商掐断 |
+| MM 历史日志 | 11:24 有完整 `registering → home → connected → all done`，26 s 后掉回 `idle`；14:38 有 `network request to deactivate context (cid 1)` | **卡能用但被网络侧拆除** → 欠费停机典型形态 |
+| 15:48 / 16:13 两次 | 拿到**同一个** `10.1.252.68`，`rx` 恒 62 B | 会话被挂起、复用地址但无数据面 |
+| APN 试 `cbn` | 连 `ppp0` 都拨不上，已恢复 `cbnet` | 排除 APN 拼写 |
+
+**12-02 11:20 换卡后**：新 SIM 为**中国移动**（`operator id 46004` / `CMCC`、IMSI `460044952434034`）。
+⚠️ 一开始连接配置还是广电的 `cbnet` → 现象是「注册 `home`、信号 60%、`ppp0` 有 IP、零回包」，
+**极易误判成卡没开通**。改成 **`gsm.apn cmnet`** 后 `nmcli con up 4g` **一次拨通**。
+
+**实测（11:20–11:33，车端直接测）**
+
+| 项 | 数值 |
+| --- | --- |
+| 注册 / 附着 / 信号 | `home` / `attached` / **60%** |
+| `ppp0` | `10.11.156.26`，`up` 后 **10 s 内**拿到 |
+| ping 223.5.5.5 | 4/4 收到、**94 ms**（89~106）；单次 20 发见过 10% 丢包，随后 30 发 0%，P90 150~240 ms |
+| 公网出口 | `223.68.5.226`（移动） |
+| 下行 | **3.64 / 3.81 Mbps**（`__down` 5 MB ×2） |
+| 上行 | **0.47 / 1.18 / 0.94 Mbps**（1 MB ×3，中位 **≈0.94**） |
+| HTTP | 200 / 0.25 s |
+| 云端端口 | 80 → 200、8081 → 200 |
+| 默认路由 | `wlo1` 600（主）、`ppp0` 20700（备），RNDIS 未抢路由 |
+
+**关键结论**：**4G 上行只有 ~1 Mbps，只够 `eco` 档（0.85~1.02 Mbps）**，
+`low` 高清档（2.9~3.0 Mbps）在 4G 上跑不动 —— 页面按 `navigator.connection` 自动选 `eco` 是对的，
+不要手动切高清。另外 4G RTT 抖动明显（150~240 ms），控制还算够用，但视频会"慢半拍"。
+
+**改动**：`AGENTS.md` 4G 段更新为「中国移动卡 + `cmnet`」，补换卡记录、实测表、APN 随卡走的警告；
+代码未改（APN 是车端 `nmcli` 配置：`gsm.apn cmnet`，`autoconnect yes`，重启保持）。
